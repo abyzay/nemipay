@@ -2,152 +2,242 @@
 
 ![NemiPay — POS móvil y cobros CoDi al instante](./assets/images/readme-hero.jpg)
 
-**NemiPay** es una aplicación móvil y web de cobros digitales con **CoDi** sin comisiones y **Punto de Venta (POS)** diseñada para comercios pequeños y medianos en México (taquerías, tiendas, cafeterías, fruterías y servicios). Construida con **Expo SDK 58** (React Native + Expo Router) y **Supabase** integrado en tiempo real con la API de **Pey**.
+**NemiPay** es una aplicación para celular y computadora que permite a **cualquier negocio en México** —desde una taquería o un puesto en el tianguis hasta una tienda de abarrotes, cafetería, estética o comercio informal— **cobrar con CoDi sin pagar comisiones** y llevar el control de sus ventas desde un solo lugar.
+
+Solo necesitas tu teléfono. No necesitas comprar terminales bancarias, no pagas rentas mensuales y el dinero llega directo a tu cuenta.
+
+> Este proyecto participa en el **[Hackatón México](https://hackatonmexico.com/)** integrando la API de **[Pey](https://pey.build)** para cobros digitales con **CoDi**.
 
 ---
 
-## Alineación con Hackatón México (`hackatonmexico.com/reglas`)
+## ¿Qué problema resuelve?
 
-Este proyecto participa bajo las reglas oficiales del **Hackatón México** (del 14 de noviembre al 12 de diciembre de 2026, portal oficial [`pey.build`](https://pey.build) / [`hackatonmexico.com/reglas`](https://hackatonmexico.com/reglas)):
+Imagina que tienes un puesto de tacos o vendes fruta en el tianguis:
 
-- **Uso real e integral de la API de Pey (CoDi):**
-  - Generación de mensajes de cobro CoDi (`POST /codi/qr`) desde las Edge Functions de Supabase (`create-charge`), tanto para **monto libre** como para **pedidos armados en el POS** (cálculo de totales del lado del servidor para evitar manipulación de precios).
-  - Recepción y verificación criptográfica de **webhooks** (`pey-webhook`) bajo el estándar **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature`), con deduplicación idempotente en `public.webhook_events`.
-  - Consulta activa y reconciliación periódica (`check-charge` y `reconcile-charges` con `pg_cron` + `pg_net` + Vault).
-- **Experiencia de usuario (UX) orientada al mostrador:**
-  - **Dashboard** con resumen de ventas del día en `America/Mexico_City`, accesos rápidos (`Cobrar con QR`, `POS`, `Movimientos`, `Perfil`) y actividad reciente.
-  - **POS móvil completo en una sola pantalla** (`/pos`):
-    - Pestañas **Productos** y **Categorías** (ambas con CRUD completo en tarjetas de 3 columnas).
-    - Toma de fotos con cámara o galería comprimidas automáticamente a **WebP** (`expo-image-picker` + `expo-image-manipulator`) y almacenadas en **Supabase Storage** (`product-images`).
-    - **1 tap** agrega productos a **Tu pedido** con barra de ajuste rápido (`-`, cantidad, `+`, quitar); **2 taps** abre edición/eliminación; **Cobrar** abre un resumen editable antes de generar el QR CoDi.
-  - **Confirmación instantánea visual y por voz** (`/collect`): código QR CoDi, temporizador, actualización en vivo por **Supabase Realtime**, comprobante detallado y anuncio por voz en español (`expo-speech`, `es-MX`) con pantalla activa en turno (`expo-keep-awake`).
-  - **Cuentas compartidas / Split de pagos** (`/bill/[billId]`): tanto desde **Cobro rápido** (`/cobrar`) como desde el **Resumen del POS**, el vendedor puede marcar **Dividir cuenta** y elegir modo **Equitativa** (2–4 personas con reparto entero de residuo), **Personalizada** (etiquetas y montos exactos) o **Libre** (aportaciones hasta completar el total). Cada parte genera su propio cobro CoDi bajo demanda (`MAX_LIVE_SHARES = 2`), actualiza la cuenta por trigger SQL al confirmar el webhook, avanza automáticamente el carrusel y anuncia por voz cada abono y la liquidación total.
-  - **Mi perfil y liquidación** (`/profile`): edición de negocio, titular y teléfono; registro de **Cuenta CLABE de 18 dígitos** e institución bancaria; preferencias de notificaciones/voz y cierre de sesión.
+- Muchas veces el cliente **no trae efectivo** o solo trae un billete grande y no tienes cambio.
+- Aceptar tarjetas tradicionales cuesta caro: te cobran comisión por cada venta y necesitas comprar o rentar una terminal.
+- Si te pagan por transferencia, tienes que estar dictando tu número de cuenta, revisando tu app del banco a cada rato y confiando en capturas de pantalla.
 
-### Checklist de entregables para postulación (`pey.build`)
+**Con NemiPay eso se acaba:**
 
-1. **Nombre y descripción del proyecto** (máximo 500 palabras explicando el problema, solución y uso del API de Pey).
-2. **Demo pública funcional** (enlace web publicado desde `dist/` o build Expo) con **credenciales de prueba** si requiere inicio de sesión.
-3. **Video demostrativo** mostrando el flujo de cobro (POS / monto libre → generación de QR CoDi → confirmación vía webhook y voz).
-4. **Repositorio de código fuente** con historial de commits y esta documentación técnica accesible hasta el anuncio de resultados.
+1. Marcas lo que te van a pagar (o tocas los productos en tu menú).
+2. En tu pantalla aparece un **código QR de CoDi**.
+3. Tu cliente lo escanea con la app de su banco y paga en segundos.
+4. **NemiPay te avisa al instante en pantalla y con una voz en español** (por ejemplo: *"Pago recibido por 85 pesos"*) para que ni siquiera tengas que soltar lo que estás haciendo.
+
+---
+
+## ¿Qué puedes hacer con NemiPay?
+
+### 1. Pagos rápidos (Cobro al instante)
+¿Tienes prisa o quieres cobrar algo que no está en tu menú?
+En la pantalla de **Cobro rápido** (`/cobrar`) usas un teclado numérico tipo calculadora: escribes el monto, tocas cobrar y listo, se genera el código QR CoDi al momento.
+
+### 2. Punto de Venta (POS) en tu celular
+En la pestaña **POS** (`/(tabs)/pos`) tienes tu catálogo visual con fotos y precios:
+- Tocas una vez un producto (por ejemplo: *Tacos al pastor*) y se agrega a **Tu pedido**.
+- Puedes sumar o restar cantidades con los botones `+` y `-` sin complicaciones.
+- Antes de generar el QR, ves un resumen del pedido por si necesitas ajustar algo.
+
+### 3. Administración del POS (Tu menú bajo control)
+Desde el mismo POS puedes administrar todo tu negocio sin usar computadora:
+- **Productos:** crea nuevos productos, cambia su nombre, precio, descripción, categoría o desactívalos cuando se acaben.
+- **Categorías:** organiza tu catálogo (por ejemplo: *Tacos*, *Bebidas*, *Antojitos*, *Postres*).
+- **Fotos desde tu celular:** toma una foto con la cámara o elige una de tu galería. La app la comprime automáticamente a **WebP** para que cargue rápido y ocupe poco espacio.
+
+### 4. Dividir la cuenta (Cuentas compartidas)
+¿Llegó un grupo de amigos y cada quien quiere pagar lo suyo?
+Tanto en **Cobro rápido** como en el **POS** puedes activar **Dividir cuenta** (`/bill/[billId]`) y elegir:
+- **Equitativa:** divide el total entre 2, 3 o 4 personas en partes iguales.
+- **Personalizada:** asignas nombres y el monto exacto que paga cada persona.
+- **Libre:** cada quien abona lo que quiera hasta completar la cuenta.
+
+Cada persona recibe su propio QR CoDi y la app muestra en vivo cuánto falta por pagar y avisa por voz cada abono y cuando la cuenta queda liquidada.
+
+### 5. Confirmación en vivo, pantalla despierta y aviso por voz
+- Mientras esperas el pago, la pantalla no se apaga (`expo-keep-awake`).
+- En cuanto el banco confirma, la app cambia sola a **comprobante de pago recibido** y lo anuncia por voz en español (`es-MX`).
+
+### 6. Inicio, Movimientos, Reportes y Perfil
+- **Inicio (`/(tabs)`):** ves cuánto vendiste hoy, accesos rápidos para cobrar y tus últimos movimientos.
+- **Movimientos (`/(tabs)/activity`):** historial completo de tus cobros con filtros por estado.
+- **Reportes (`/reports`):** gráficas de ventas y resumen por rango de fechas para saber cómo va tu negocio.
+- **Mi perfil (`/(tabs)/profile`):** editas los datos de tu negocio, registras tu **Cuenta CLABE de 18 dígitos** y banco, y activas o desactivas sonidos y notificaciones.
+
+---
+
+## ¿Cómo funciona un cobro? (El flujo paso a paso)
+
+Así viaja la información desde que el cliente pide su orden hasta que escuchas la confirmación:
+
+```mermaid
+flowchart LR
+    A["1. Vendedor arma pedido<br/>o escribe monto"] --> B["2. Servidor calcula total<br/>y pide QR a Pey (CoDi)"]
+    B --> C["3. Cliente escanea QR<br/>desde su banco"]
+    C --> D["4. Pey envía aviso<br/>(Webhook firmado)"]
+    D --> E["5. Base de datos actualiza<br/>el cobro a Pagado"]
+    E --> F["6. App avisa en pantalla<br/>y por voz al instante"]
+```
+
+1. **En el celular:** el vendedor escribe un monto o selecciona productos del POS.
+2. **En el servidor:** NemiPay nunca confía en el precio que manda el teléfono. Una función segura busca los precios reales en la base de datos, calcula el total y le pide a **Pey** un código QR CoDi válido por tiempo limitado (por defecto 10 minutos).
+3. **El cliente paga:** escanea el QR con la app de su banco en México y aprueba el pago.
+4. **Confirmación automática:**
+   - **Vía rápida (Webhook):** Pey envía un mensaje instantáneo a `pey-webhook`, que verifica que el mensaje sea auténtico y marca el cobro como pagado.
+   - **Plan de respaldo (Reconciliación):** si por alguna falla de internet el mensaje no llegara, la app puede consultar el estado (`check-charge`) y además un reloj automático (`reconcile-charges` con `pg_cron`) revisa los cobros pendientes periódicamente para que ningún pago se quede perdido.
+5. **Aviso inmediato:** gracias a **Supabase Realtime**, la pantalla del vendedor se actualiza sola sin tener que recargar y la app lee en voz alta el pago recibido.
+
+---
+
+## Seguridad: ¿Cómo protegemos tu negocio?
+
+Aunque NemiPay es muy fácil de usar por fuera, por dentro tiene candados estrictos:
+
+- **Precios calculados en el servidor:** si alguien intentara modificar la app en su teléfono para cobrar `$1` peso por un producto de `$100`, no funcionaría. El servidor siempre recalcula los totales desde la base de datos.
+- **Webhooks con firma criptográfica:** cada notificación de pago que llega a `pey-webhook` se valida con el estándar **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Si la firma no coincide, se rechaza.
+- **Sin cobros duplicados (Idempotencia):** cada evento recibido se registra en `public.webhook_events` y las transiciones de estado pasan por funciones SQL controladas (`apply_charge_transition`).
+- **Cada comercio solo ve lo suyo (RLS):** la base de datos usa **Row Level Security (RLS)** en todas las tablas y en las carpetas de fotos (`product-images/<tu-id>/...`). Ningún usuario puede ver ni modificar productos, ventas o datos bancarios de otro comercio.
+- **Secretos fuera del celular:** las llaves privadas (`PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`) viven únicamente en el servidor de Supabase. Nunca se incluyen en el código que descarga el usuario.
+- **Límites y expiración:** los cobros tienen un monto máximo configurable (por defecto `$99,999.00 MXN`) y caducan automáticamente si no se pagan a tiempo.
 
 ---
 
 ## Arquitectura del proyecto
 
+Si lo comparamos con un restaurante:
+- **La app (Expo / React Native)** es el mostrador: lo que ve y toca el vendedor en Android, iOS o Web.
+- **Las Edge Functions (Supabase / Deno)** son la cocina y la caja: hacen las cuentas, hablan con Pey y validan los pagos.
+- **La base de datos y Storage (PostgreSQL + Supabase)** son la libreta y el archivo: guardan productos, categorías, fotos, cobros y cuentas divididas de forma segura.
+
 ```text
-app/                                    # Rutas con Expo Router
-├── _layout.tsx                         # Bootstrap de sesión, fuentes y QueryClient
+app/                                    # Pantallas y rutas (Expo Router)
+├── _layout.tsx                         # Arranque de sesión, fuentes y estado global
+├── index.tsx                           # Redirección inicial según sesión
 ├── cobrar.tsx                          # Cobro rápido por monto libre (/cobrar)
-├── collect/index.tsx                   # Pantalla de QR CoDi en vivo y comprobante (/collect)
-├── (auth)/                             # Welcome, Login y Registro
-└── (tabs)/                             # Navegación inferior: Inicio, POS, Movimientos, Perfil
+├── reports.tsx                         # Reportes y gráficas de ventas (/reports)
+├── bill/[billId].tsx                   # Cuentas compartidas / dividir cuenta
+├── collect/index.tsx                   # QR CoDi en vivo, temporizador y comprobante
+├── (auth)/                             # Bienvenida, inicio de sesión y registro
+└── (tabs)/                             # Barra inferior: Inicio, POS, Movimientos, Perfil
 
 src/
+├── components/                         # Botones, tarjetas, modales y componentes financieros
 ├── features/
-│   ├── authentication/                 # Auth Supabase y perfil de comercio (CLABE, notificaciones)
+│   ├── authentication/                 # Inicio de sesión y perfil del comercio
+│   ├── bills/                          # Lógica y pantallas para dividir cuentas
 │   ├── dashboard/                      # Resumen diario y accesos rápidos
 │   ├── movements/                      # Historial paginado y filtros de cobros
-│   ├── payments/                       # Teclado libre, ChargeScreen, PaymentReceivedModal, voz
-│   ├── pos/                            # CRUD Productos, CRUD Categorías, WebP upload, carrito POS
-│   └── profile/                        # Pantalla Mi perfil (Mis datos, CLABE, Notificaciones, Ayuda)
-└── types/database.ts                   # Tipos TypeScript del esquema Supabase
+│   ├── payments/                       # Teclado rápido, pantalla de cobro y voz (es-MX)
+│   ├── pos/                            # Catálogo, carrito, CRUD de productos/categorías y WebP
+│   ├── profile/                        # Datos del negocio, CLABE de 18 dígitos y ajustes
+│   └── reports/                        # Gráficas y reportes por rango de fechas
+├── services/                           # Cliente HTTP, cliente Supabase y utilidades
+└── types/database.ts                   # Tipos TypeScript generados desde la base de datos
 
 supabase/
-├── config.toml                         # Configuración local y verify_jwt de Edge Functions
-├── migrations/                         # 6 migraciones SQL (tablas, RLS, funciones, cron, media, CLABE)
-├── functions/                          # Edge Functions (Deno): create-charge, check-charge,
-│                                       # cancel-charge, pey-webhook, reconcile-charges
-└── tests/                              # Pruebas pgTAP de RLS y reglas de negocio
+├── config.toml                         # Configuración local de Supabase y Edge Functions
+├── migrations/                         # 8 migraciones SQL (tablas, RLS, Realtime, cron, POS, CLABE, splits)
+├── functions/                          # Edge Functions en Deno:
+│   ├── create-charge/                  # Crea cobro CoDi (monto libre o carrito POS)
+│   ├── check-charge/                   # Consulta el estado actual de un cobro en Pey
+│   ├── cancel-charge/                  # Cancela un cobro pendiente
+│   ├── create-bill/                    # Crea una cuenta compartida (split)
+│   ├── create-share-charge/            # Genera QR CoDi para una parte de la cuenta
+│   ├── cancel-bill/                    # Cancela una cuenta compartida
+│   ├── pey-webhook/                    # Recibe y verifica webhooks firmados de Pey
+│   ├── reconcile-charges/              # Reconcilia cobros pendientes en segundo plano
+│   └── _shared/                        # Validación Zod, CORS, cliente Pey y modo prueba (peyFake)
+└── tests/                              # Pruebas SQL (pgTAP) de RLS y reglas de negocio
+
 scripts/
-└── seed-demo.ts                        # Crea cuenta demo, 4 categorías y 10 productos de taquería
+└── seed-demo.ts                        # Crea usuario demo, 4 categorías y 10 productos de taquería
 ```
 
 ---
 
-## Requisitos previos
+## Cómo instalar y ejecutar NemiPay paso a paso
 
-- **Node.js** `>= 20` (probado en `v24.21.0`) y **npm** `>= 10`.
-- Cuenta y proyecto en **[Supabase](https://supabase.com)**.
-- Credenciales de API en **[Pey / Hackatón México](https://pey.build)** (`PEY_API_KEY` y `PEY_WEBHOOK_SECRET`).
-- _(Opcional)_ **Docker Desktop** + **Supabase CLI** si deseas correr la base de datos en local.
-- _(Opcional)_ **Deno** para ejecutar las pruebas unitarias de Edge Functions (`npm run functions:test`).
-- Para probar en teléfono: **Expo Go** (o Development Build / EAS Build para compilación nativa).
+### Requisitos previos
+
+Antes de empezar, asegúrate de tener:
+
+1. **Node.js** `>= 20` y **npm** `>= 10`.
+2. Una cuenta gratuita en **[Supabase](https://supabase.com)** (con un proyecto creado).
+3. Credenciales de API en **[Pey](https://pey.build)** (`PEY_API_KEY` y `PEY_WEBHOOK_SECRET`). *(Si solo quieres probar en desarrollo sin llaves reales, la app incluye un simulador interno en `_shared/peyFake.ts`).*
+4. En tu celular: la app **Expo Go** (disponible en Play Store y App Store) para probar sin cables ni compilación pesada.
+5. *(Opcional)* **Docker Desktop** y **Deno** si quieres correr la base de datos o las pruebas de funciones en tu propia computadora.
 
 ---
 
-## Instalación completa paso a paso
+### Paso 1: Descargar el proyecto e instalar dependencias
 
-### 1. Clonar el repositorio e instalar dependencias
+Abre una terminal y ejecuta:
 
 ```bash
-git clone <URL_DEL_REPOSITORIO>
+git clone https://github.com/abyzay/nemipay.git
 cd nemipay
 npm install
 ```
 
-### 2. Configurar variables de entorno locales (`.env`)
+---
 
-Copia el archivo de ejemplo y rellena tus valores:
+### Paso 2: Configurar las variables de entorno (`.env`)
 
+Copia el archivo de ejemplo `.env.example` para crear tu `.env`:
+
+En Mac / Linux:
 ```bash
 cp .env.example .env
 ```
 
-En Windows PowerShell:
-
+En Windows (PowerShell):
 ```powershell
 Copy-Item .env.example .env
 ```
 
-#### Variables del cliente (`.env`)
+Abre `.env` y llena los datos de tu proyecto de Supabase (los encuentras en **Supabase Dashboard → Settings → API**):
 
-| Variable                        | Obligatoria | Ejemplo / Default                   | Descripción                                                        |
-| ------------------------------- | :---------: | ----------------------------------- | ------------------------------------------------------------------ |
-| `EXPO_PUBLIC_APP_ENV`           |     Sí      | `development`                       | Entorno del cliente (`development` o `production`).                |
-| `EXPO_PUBLIC_SUPABASE_URL`      |     Sí      | `https://<project-ref>.supabase.co` | URL de tu proyecto (Supabase Dashboard → **Settings → API**).      |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` |     Sí      | `eyJhbGci...`                       | Llave pública `anon` / `publishable` del proyecto Supabase.        |
-| `EXPO_PUBLIC_API_TIMEOUT_MS`    |     No      | `15000`                             | Timeout HTTP hacia Edge Functions (en milisegundos, máx. `60000`). |
-| `EXPO_PUBLIC_MAX_CHARGE_CENTS`  |     No      | `9999900`                           | Tope por cobro en centavos (`9999900` = `$99,999.00 MXN`).         |
+#### Variables de la aplicación
 
-#### Variables exclusivas para el script de seed (`scripts/seed-demo.ts`)
+| Variable                        | Obligatoria | Ejemplo                             | ¿Para qué sirve?                                     |
+| ------------------------------- | :---------: | ----------------------------------- | ---------------------------------------------------- |
+| `EXPO_PUBLIC_APP_ENV`           |     Sí      | `development`                       | Indica si estás en `development` o `production`.     |
+| `EXPO_PUBLIC_SUPABASE_URL`      |     Sí      | `https://<project-ref>.supabase.co` | Dirección de tu proyecto en Supabase.                |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` |     Sí      | `eyJhbGci...`                       | Llave pública (`anon` / `publishable`) de Supabase.  |
+| `EXPO_PUBLIC_API_TIMEOUT_MS`  |     No      | `15000`                             | Tiempo máximo de espera de red en milisegundos.      |
+| `EXPO_PUBLIC_MAX_CHARGE_CENTS`  |     No      | `9999900`                           | Tope máximo por cobro en centavos (`$99,999.00 MXN`).|
 
-> **Seguridad:** Estas variables **NUNCA** deben llevar el prefijo `EXPO_PUBLIC_` ni incluirse en el código del cliente. Úsalas únicamente en tu `.env` local para ejecutar el seed.
+#### Variables solo para cargar datos de ejemplo (`scripts/seed-demo.ts`)
 
-| Variable                    | Obligatoria para seed | Ejemplo                             | Descripción                                                             |
-| --------------------------- | :-------------------: | ----------------------------------- | ----------------------------------------------------------------------- |
-| `SUPABASE_URL`              |          Sí           | `https://<project-ref>.supabase.co` | Misma URL del proyecto Supabase.                                        |
-| `SUPABASE_SERVICE_ROLE_KEY` |          Sí           | `eyJhbGci...`                       | Llave privada `service_role` (Supabase Dashboard → **Settings → API**). |
-| `DEMO_EMAIL`                |          Sí           | `demo@nemipay.mx`                   | Correo de la cuenta demo o de evaluación que se creará.                 |
-| `DEMO_PASSWORD`             |          Sí           | `TuPasswordSegura123`               | Contraseña para iniciar sesión en la app con la cuenta demo.            |
-| `DEMO_MERCHANT_NAME`        |          No           | `Taquería Demo NemiPay`             | Nombre inicial del comercio en `public.merchants`.                      |
+> **Importante:** estas variables **nunca** llevan el prefijo `EXPO_PUBLIC_` porque contienen permisos de administrador y solo se usan desde tu computadora.
+
+| Variable                    | Obligatoria para seed | Ejemplo                             | ¿Para qué sirve?                                         |
+| --------------------------- | :-------------------: | ----------------------------------- | -------------------------------------------------------- |
+| `SUPABASE_URL`              |          Sí           | `https://<project-ref>.supabase.co` | Dirección de tu proyecto en Supabase.                    |
+| `SUPABASE_SERVICE_ROLE_KEY` |          Sí           | `eyJhbGci...`                       | Llave privada `service_role` (Settings → API).           |
+| `DEMO_EMAIL`                |          Sí           | `demo@nemipay.mx`                   | Correo de la cuenta demo que se creará.                  |
+| `DEMO_PASSWORD`             |          Sí           | `TuPasswordSegura123`               | Contraseña para iniciar sesión en la app.                |
+| `DEMO_MERCHANT_NAME`        |          No           | `Taquería Demo NemiPay`             | Nombre del negocio que aparecerá en el perfil.           |
 
 ---
 
-### 3. Configurar la base de datos y Storage en Supabase
+### Paso 3: Crear las tablas y permisos en Supabase
 
-Enlaza tu proyecto de Supabase y ejecuta todas las migraciones (`supabase/migrations/`):
+Conecta tu terminal con tu proyecto de Supabase y sube todas las migraciones (`supabase/migrations/`):
 
 ```bash
 npx supabase login
-npx supabase link --project-ref <project-ref>
+npx supabase link --project-ref <tu-project-ref>
 npx supabase db push --linked
 ```
 
-Esto crea y configura automáticamente:
-
-1. `public.merchants`: comercios (`name`, `owner_name`, `phone`, `clabe` de 18 dígitos, `bank_name`, `notifications_enabled`, `voice_announcements_enabled`).
-2. `public.categories`: categorías del POS (`name`, `description`, `image_url`, `active`).
-3. `public.products`: productos del POS (`name`, `price_cents`, `description`, `category`, `category_id`, `image_url`, `active`).
-4. `public.charges` y `public.webhook_events`: cobros CoDi, idempotencia, eventos webhook y publicación **Supabase Realtime**.
-5. Funciones SQL: `apply_charge_transition`, `charges_today()` y `daily_summary()` en zona `America/Mexico_City`.
-6. **Supabase Storage (`product-images`)**: bucket público de lectura (límite `5 MB`, formatos `image/webp`, `image/jpeg`, `image/png`) con políticas RLS que permiten subir/editar/borrar únicamente dentro de `<auth.uid()>/...`.
+Esto crea automáticamente las tablas de comercios, categorías, productos, cobros, cuentas compartidas, eventos de webhook, funciones SQL, reglas de seguridad (RLS) y el espacio en **Storage** (`product-images`) para las fotos de productos.
 
 ---
 
-### 4. Configurar secretos y desplegar Edge Functions
+### Paso 4: Configurar secretos y subir las Edge Functions
 
-Configura los secretos del servidor en Supabase (nunca uses prefijo `SUPABASE_` en `secrets set`, ya que Supabase inyecta `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` automáticamente en las Edge Functions):
+Guarda las llaves privadas en el servidor de Supabase:
 
 ```bash
 npx supabase secrets set \
@@ -158,123 +248,85 @@ npx supabase secrets set \
   ALLOWED_ORIGINS=http://localhost:8081,https://tu-dominio-web.com \
   MAX_CHARGE_CENTS=9999900 \
   CHARGE_TTL_SECONDS=600 \
+  BILL_TTL_SECONDS=600 \
+  MAX_LIVE_SHARES=2 \
   CRON_SECRET=<secreto-aleatorio-largo>
 ```
 
-#### Referencia de secretos de las Edge Functions
+> Si vas a probar en modo desarrollo sin `PEY_API_KEY`, usa `APP_ENV=development`.
 
-| Secreto              |   Requerido    | Descripción                                                                                          |
-| -------------------- | :------------: | ---------------------------------------------------------------------------------------------------- |
-| `PEY_API_KEY`        |  Sí (en prod)  | API Key obtenida en [`pey.build`](https://pey.build).                                                |
-| `PEY_BASE_URL`       |       No       | URL base de Pey (por defecto `https://api.pey.mx`).                                                  |
-| `PEY_WEBHOOK_SECRET` |  Sí (en prod)  | Secreto `whsec_...` para verificar firmas Standard Webhooks en `pey-webhook`.                        |
-| `ALLOWED_ORIGINS`    |  Recomendado   | Lista separada por comas con los orígenes web permitidos para CORS.                                  |
-| `MAX_CHARGE_CENTS`   |       No       | Límite máximo por cobro en centavos (default `9999900`).                                             |
-| `CHARGE_TTL_SECONDS` |       No       | Tiempo de vigencia del QR CoDi en segundos (default `600` = 10 min).                                 |
-| `BILL_TTL_SECONDS`   |       No       | Tiempo de vigencia de cuentas compartidas en segundos (default `600` = 10 min).                        |
-| `MAX_LIVE_SHARES`    |       No       | Máximo de QR CoDi activos simultáneos por cuenta compartida (default `2`).                           |
-| `CRON_SECRET`        | Sí (para Cron) | Token esperado en el header `x-cron-secret` por `reconcile-charges`.                                 |
-| `APP_ENV`            |       Sí       | `production` exige `PEY_API_KEY` real; en `development` sin clave permite usar `_shared/peyFake.ts`. |
-
-Despliega todas las Edge Functions:
+Ahora despliega todas las Edge Functions a Supabase:
 
 ```bash
 npx supabase functions deploy
 ```
 
-#### Configurar Cron de reconciliación (Vault) y Webhook de Pey
+#### Conectar el Webhook de Pey y el reloj automático (Cron)
 
-1. En **Supabase Dashboard → SQL Editor**, guarda los secretos de Vault para el job `pg_cron`:
-
+1. En tu panel de **Pey (`pey.build`)**, registra esta URL como Webhook para recibir avisos de pago:
+   ```text
+   https://<tu-project-ref>.supabase.co/functions/v1/pey-webhook
+   ```
+2. En **Supabase Dashboard → SQL Editor**, guarda en Vault la URL y el secreto para la reconciliación automática:
    ```sql
    select vault.create_secret(
-     'https://<project-ref>.supabase.co/functions/v1/reconcile-charges',
+     'https://<tu-project-ref>.supabase.co/functions/v1/reconcile-charges',
      'reconcile_charges_url'
    );
    select vault.create_secret('<CRON_SECRET>', 'cron_secret');
    ```
 
-2. En tu panel de **Pey (`pey.build`)**, registra la URL pública de webhook:
-
-   ```text
-   https://<project-ref>.supabase.co/functions/v1/pey-webhook
-   ```
-
 ---
 
-### 5. Crear cuentas en Supabase y sembrar el catálogo inicial
+### Paso 5: Crear tu cuenta y cargar un menú de taquería de ejemplo
 
-Por seguridad (`supabase/config.toml` tiene `enable_signup = false` para entorno de demo controlada), cada usuario que inicie sesión en NemiPay necesita:
-
-1. Un usuario en **Supabase Auth** (`auth.users`).
-2. Su registro correspondiente en **`public.merchants`** con el mismo `id` (`merchants.id = auth.users.id`).
-
-#### Opción A: Automática con el script de seed (recomendada)
-
-Asegúrate de tener `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DEMO_EMAIL`, `DEMO_PASSWORD` y `DEMO_MERCHANT_NAME` en `.env`, y ejecuta:
+Para entrar a la app necesitas un usuario en Supabase Auth vinculado a un registro en `public.merchants`. La forma más rápida es correr el script automático incluido en el proyecto:
 
 ```bash
 node --env-file=.env scripts/seed-demo.ts
 ```
 
-Este script es idempotente y realiza todo por ti:
+Este comando crea la cuenta demo con correo confirmado, registra el comercio y carga **4 categorías** (`Tacos`, `Bebidas`, `Antojitos`, `Postres`) y **10 productos** listos para usar en el POS.
 
-- Crea el usuario en `auth.users` con correo confirmado (`email_confirm: true`), o reutiliza el existente.
-- Crea/actualiza su perfil en `public.merchants`.
-- Siembra **4 categorías de taquería** (`Tacos`, `Bebidas`, `Antojitos`, `Postres`) y **10 productos** (`Tacos de bistec`, `Tacos al pastor`, `Tacos de suadero`, `Tacos de chorizo`, `Quesadilla`, `Tostadas`, `Gringa al pastor`, `Refresco`, `Agua de horchata`, `Flan napolitano`) listos para usar en el POS.
-
-#### Opción B: Crear una cuenta nueva manualmente desde Supabase Dashboard
-
-1. Ve a **Authentication → Users → Add user → Create new user**.
-2. Ingresa correo y contraseña y activa **Auto Confirm User**.
-3. Copia el **User UID** generado y ejecuta en **SQL Editor**:
-
-   ```sql
-   insert into public.merchants (id, name, owner_name)
-   values ('<USER_UID>', 'Nombre de tu negocio', 'Nombre del titular')
-   on conflict (id) do nothing;
-   ```
-
-4. En **Authentication → URL Configuration**, agrega tu URL web de producción (o `http://localhost:8081` en local) en **Site URL** y **Redirect URLs**.
-5. Si deseas habilitar registro abierto desde la app, activa **Allow new users to sign up** en **Authentication → Providers → Email**.
+*(Si prefieres crear un usuario manual desde cero, puedes hacerlo en **Supabase Dashboard → Authentication → Users** y luego insertar su fila en `public.merchants` con el mismo `id`.)*
 
 ---
 
-### 6. Ejecutar la aplicación (Móvil y Web)
+### Paso 6: Encender la aplicación
+
+¡Listo! Ya puedes arrancar NemiPay:
 
 ```bash
-# Iniciar servidor de desarrollo Expo
+# Inicia el servidor de Expo (muestra un QR para escanear con Expo Go en tu celular)
 npx expo start
-
-# Abrir directamente en plataforma específica
-npm run android
-npm run ios
-npm run web
 ```
 
-> **Nota para móvil nativo:** Como el módulo POS utiliza `expo-image-picker` y `expo-image-manipulator`, si ejecutas fuera de Expo Go con un Development Build o build nativo, compila nuevamente con `npx expo run:android`, `npx expo run:ios` o **EAS Build** (`npx eas-cli@latest build`).
+También puedes abrirla directo en una plataforma:
+
+```bash
+npm run android   # Emulador o dispositivo Android
+npm run ios       # Simulador iOS (solo Mac)
+npm run web       # Navegador web en tu computadora
+```
 
 ---
 
-## Pruebas, calidad de código y build web
+## Comandos útiles de pruebas y desarrollo
 
 ```bash
-npm run typecheck        # Verificación estricta de TypeScript (tsc --noEmit)
-npm run lint             # ESLint + Prettier vía Expo (expo lint)
-npm test                 # Suite Jest + React Native Testing Library (17 suites)
-npm run format:check     # Verificar formato con Prettier
-npm run functions:test   # Pruebas Deno de Edge Functions (requiere Deno)
-npm run build:web        # Genera bundle web estático en dist/
+npm run typecheck        # Revisa errores de tipos en TypeScript
+npm run lint             # Revisa estilo y reglas de código (ESLint + Prettier)
+npm test                 # Corre las pruebas de la app (Jest + Testing Library)
+npm run functions:test   # Corre las pruebas de Edge Functions (requiere Deno)
+npm run build:web        # Genera la versión web lista para publicar en dist/
 ```
 
-### Base de datos local con Docker (opcional)
+Si usas **Docker Desktop** para trabajar con Supabase en local:
 
 ```bash
-npm run db:start         # Levanta Supabase local (Docker Desktop requerido)
-npm run db:reset         # Aplica migraciones limpias en local
-npm run db:lint          # Valida esquema SQL
-npm run db:test          # Ejecuta pruebas pgTAP en supabase/tests/
-npm run db:types         # Regenera src/types/database.ts desde local
+npm run db:start         # Enciende Supabase local
+npm run db:reset         # Reinicia y aplica migraciones locales
+npm run db:lint          # Valida el esquema SQL
+npm run db:test          # Corre pruebas pgTAP en supabase/tests/
+npm run db:types         # Actualiza src/types/database.ts desde la BD local
 ```
-
-Antes de publicar o enviar tu entrega a `pey.build`, revisa **Security Advisor** y **Performance Advisor** en el dashboard de Supabase para confirmar cero alertas de RLS o índices.
