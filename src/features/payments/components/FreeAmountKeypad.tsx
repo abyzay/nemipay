@@ -32,6 +32,7 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
   const [splitSheetVisible, setSplitSheetVisible] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const amountCents = useMemo(
     () => parseAmountInputToCents(amountInput, env.maxChargeCents),
@@ -61,10 +62,11 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
       return;
     }
 
-    if (amountCents < 100 || createChargeMutation.isPending) {
+    if (amountCents < 100 || createChargeMutation.isPending || isSubmittingRef.current) {
       return;
     }
 
+    isSubmittingRef.current = true;
     setErrorMessage(null);
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = generateIdempotencyKey();
@@ -93,6 +95,8 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'No pudimos generar el cobro CoDi.');
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 

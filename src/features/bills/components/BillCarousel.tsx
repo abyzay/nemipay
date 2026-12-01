@@ -60,6 +60,9 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const inFlightKeysRef = useRef<Map<string, string>>(new Map());
+  const inFlightParticipantSetRef = useRef<Set<string>>(new Set());
+  const freeIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const isSubmittingFreeRef = useRef(false);
   const requestedAutoRef = useRef<Set<string>>(new Set());
   const prevActiveParticipantStateRef = useRef<string | null>(null);
 
@@ -112,7 +115,12 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
 
   const reserveParticipantQr = useCallback(
     async (participantId: string, forceNewKey = false) => {
-      if (generatingParticipantIds[participantId]) return;
+      if (
+        inFlightParticipantSetRef.current.has(participantId) ||
+        generatingParticipantIds[participantId]
+      ) {
+        return;
+      }
 
       let key = forceNewKey ? undefined : inFlightKeysRef.current.get(participantId);
       if (!key) {
@@ -120,6 +128,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
         inFlightKeysRef.current.set(participantId, key);
       }
 
+      inFlightParticipantSetRef.current.add(participantId);
       setGeneratingParticipantIds((prev) => ({ ...prev, [participantId]: true }));
       setShareErrors((prev) => {
         if (!prev[participantId]) return prev;
@@ -137,6 +146,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
         const message = err instanceof Error ? err.message : 'No pudimos generar el QR.';
         setShareErrors((prev) => ({ ...prev, [participantId]: message }));
       } finally {
+        inFlightParticipantSetRef.current.delete(participantId);
         setGeneratingParticipantIds((prev) => ({ ...prev, [participantId]: false }));
       }
     },
@@ -238,25 +248,45 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
     void reserveParticipantQr(participantId, true);
   };
 
-  const handleCreateFreeShare = async (amountCents: number, label: string) => {
+  const handleCreateFreeShare = async (amountCents: number, label: string): Promise<boolean> => {
+    if (isSubmittingFreeRef.current || shareChargeMutation.isPending) {
+      return false;
+    }
+
+    isSubmittingFreeRef.current = true;
     setFreeSubmitError(null);
+
+    const normalizedLabel = label.trim();
+    const signature = `${detail.bill.id}:${amountCents}:${normalizedLabel}`;
+    if (!freeIdempotencyRef.current || freeIdempotencyRef.current.signature !== signature) {
+      freeIdempotencyRef.current = {
+        signature,
+        key: generateIdempotencyKey(),
+      };
+    }
+
     try {
       const created = await shareChargeMutation.mutateAsync({
         input: {
           billId: detail.bill.id,
           amountCents,
-          label: label || undefined,
+          label: normalizedLabel || undefined,
         },
-        idempotencyKey: generateIdempotencyKey(),
+        idempotencyKey: freeIdempotencyRef.current.key,
       });
+      freeIdempotencyRef.current = null;
       if (created.participantId) {
         // La nueva aportación aparecerá justo antes de 'new-free'
         onActiveIndexChange(detail.participants.length);
       }
+      return true;
     } catch (err) {
       setFreeSubmitError(
         err instanceof Error ? err.message : 'No pudimos generar el QR para esta aportación.'
       );
+      return false;
+    } finally {
+      isSubmittingFreeRef.current = false;
     }
   };
 
@@ -303,7 +333,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
               isGenerating={Boolean(generatingParticipantIds[item.participant.id])}
               errorMessage={shareErrors[item.participant.id]}
               onRegenerateExpired={handleRegenerateExpired}
-              onRetryShare={(pid) => void reserveParticipantQr(pid, true)}
+              onRetryShare={(pid) => void reserveParticipantQr(pid, false)}
             />
           ) : (
             <FreeContributionSlide
@@ -311,7 +341,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
               availableCents={freeAvailableCents}
               isSubmitting={shareChargeMutation.isPending}
               errorMessage={freeSubmitError}
-              onSubmit={(amt, lbl) => void handleCreateFreeShare(amt, lbl)}
+              onSubmit={(amt, lbl) => handleCreateFreeShare(amt, lbl)}
             />
           )
         }

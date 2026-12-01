@@ -223,35 +223,67 @@ export async function fetchBillDetail(billId: string): Promise<BillDetail> {
   return { bill, participants };
 }
 
+function isMissingRpcError(error: { code?: string; message: string }, fnName: string): boolean {
+  const lower = error.message.toLowerCase();
+  return (
+    error.code === 'PGRST202' ||
+    lower.includes('schema cache') ||
+    (lower.includes('could not find the function') && lower.includes(fnName))
+  );
+}
+
 export async function fetchOpenBills(): Promise<BillSummary[]> {
-  const { data, error } = await supabase
-    .from('bills')
-    .select('*, bill_participants(id), charges(status)')
-    .in('status', ['OPEN', 'PARTIALLY_PAID'])
-    .gt('expires_at', new Date().toISOString())
-    .order('created_at', { ascending: false })
-    .limit(10);
+  const { data, error } = await supabase.rpc('get_open_bills_summary', { p_limit: 10 });
 
   if (error) {
+    if (isMissingRpcError(error, 'get_open_bills_summary')) {
+      const fallback = await supabase
+        .from('bills')
+        .select('*, bill_participants(id), charges(status)')
+        .in('status', ['OPEN', 'PARTIALLY_PAID'])
+        .gt('expires_at', new Date().toISOString())
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (fallback.error) {
+        throw new Error(fallback.error.message);
+      }
+
+      return (fallback.data ?? []).map((row) => {
+        const summary = mapDbBillRowToSummary(row);
+        const participantsArr = Array.isArray(
+          (row as { bill_participants?: unknown }).bill_participants
+        )
+          ? (row as { bill_participants: { id: string }[] }).bill_participants
+          : [];
+        const chargesArr = Array.isArray((row as { charges?: unknown }).charges)
+          ? (row as { charges: { status: string }[] }).charges
+          : [];
+        const paidCount = chargesArr.filter((c) => c.status === 'CONFIRMED').length;
+
+        return {
+          ...summary,
+          participantsCount: participantsArr.length,
+          paidParticipantsCount: paidCount,
+        };
+      });
+    }
     throw new Error(error.message);
   }
 
-  return (data ?? []).map((row) => {
-    const summary = mapDbBillRowToSummary(row);
-    const participantsArr = Array.isArray(
-      (row as { bill_participants?: unknown }).bill_participants
-    )
-      ? (row as { bill_participants: { id: string }[] }).bill_participants
-      : [];
-    const chargesArr = Array.isArray((row as { charges?: unknown }).charges)
-      ? (row as { charges: { status: string }[] }).charges
-      : [];
-    const paidCount = chargesArr.filter((c) => c.status === 'CONFIRMED').length;
-
-    return {
-      ...summary,
-      participantsCount: participantsArr.length,
-      paidParticipantsCount: paidCount,
-    };
-  });
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    concept: row.concept,
+    items: parseItemsSnapshot(row.items),
+    totalCents: row.total_cents,
+    splitMode: row.split_mode,
+    status: row.status,
+    collectedCents: row.collected_cents,
+    overpaidCents: row.overpaid_cents,
+    expiresAt: row.expires_at,
+    closedAt: row.closed_at,
+    createdAt: row.created_at,
+    participantsCount: Number(row.participants_count ?? 0),
+    paidParticipantsCount: Number(row.paid_participants_count ?? 0),
+  }));
 }

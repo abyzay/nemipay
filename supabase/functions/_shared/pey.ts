@@ -48,6 +48,13 @@ export class PeyHttpError extends Error {
   }
 }
 
+export class WebhookSignatureError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WebhookSignatureError';
+  }
+}
+
 export interface PeyAdapter {
   createQrCharge(input: CreateQrChargeInput): Promise<CreateQrChargeResult>;
   getTransaction(peyReference: string): Promise<PeyTransactionStatusResult>;
@@ -114,16 +121,16 @@ export async function verifyStandardWebhookSignature(
   const signatureHeader = headers.get('webhook-signature')?.trim();
 
   if (!webhookId || !timestampRaw || !signatureHeader) {
-    throw new Error('Faltan headers obligatorios de Standard Webhooks.');
+    throw new WebhookSignatureError('Faltan headers obligatorios de Standard Webhooks.');
   }
 
   if (!/^\d+$/.test(timestampRaw)) {
-    throw new Error('webhook-timestamp inválido.');
+    throw new WebhookSignatureError('webhook-timestamp inválido.');
   }
 
   const timestampSeconds = Number.parseInt(timestampRaw, 10);
   if (Math.abs(nowEpochSeconds - timestampSeconds) > WEBHOOK_TOLERANCE_SECONDS) {
-    throw new Error('webhook-timestamp fuera de la ventana de tolerancia de 5 minutos.');
+    throw new WebhookSignatureError('webhook-timestamp fuera de la ventana de tolerancia de 5 minutos.');
   }
 
   const expectedSignature = await signStandardWebhook(secret, webhookId, timestampSeconds, rawBody);
@@ -137,7 +144,7 @@ export async function verifyStandardWebhookSignature(
     }
   }
 
-  throw new Error('Firma de webhook inválida.');
+  throw new WebhookSignatureError('Firma de webhook inválida.');
 }
 
 export class RealPeyAdapter implements PeyAdapter {
@@ -292,7 +299,7 @@ export class RealPeyAdapter implements PeyAdapter {
 
   async verifyWebhook(rawBody: string, headers: Headers): Promise<VerifiedPeyWebhook> {
     if (!this.webhookSecret) {
-      throw new Error('Falta PEY_WEBHOOK_SECRET.');
+      throw new WebhookSignatureError('Falta PEY_WEBHOOK_SECRET.');
     }
 
     const { webhookId } = await verifyStandardWebhookSignature(

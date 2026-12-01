@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { supabase } from '@/services/supabase';
 import type {
   PaymentMethodBreakdownItem,
@@ -8,8 +9,21 @@ import type {
 
 const MEXICO_CITY_TZ = 'America/Mexico_City';
 const DAY_MS = 86_400_000;
-const PAGE_SIZE = 1000;
-const MAX_PAGES = 10;
+
+const salesReportRpcSchema = z.object({
+  range: z.enum(['7d', '30d', '90d']),
+  totalCents: z.number(),
+  previousTotalCents: z.number(),
+  totalCount: z.number(),
+  buckets: z.array(
+    z.object({
+      key: z.string(),
+      label: z.string(),
+      amountCents: z.number(),
+      count: z.number(),
+    })
+  ),
+});
 
 const WEEKDAYS_SHORT_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
 const MONTHS_SHORT_ES = [
@@ -187,10 +201,18 @@ export function buildSalesReport(
   };
 }
 
-export async function fetchSalesReport(
-  range: ReportRange,
-  now: Date = new Date()
-): Promise<SalesReportData> {
+function isMissingRpcError(error: { code?: string; message: string }, fnName: string): boolean {
+  const lower = error.message.toLowerCase();
+  return (
+    error.code === 'PGRST202' ||
+    lower.includes('schema cache') ||
+    (lower.includes('could not find the function') && lower.includes(fnName))
+  );
+}
+
+async function fetchSalesReportFallback(range: ReportRange, now: Date): Promise<SalesReportData> {
+  const PAGE_SIZE = 1000;
+  const MAX_PAGES = 10;
   const days = getRangeDays(range);
   const sinceIso = new Date(now.getTime() - (2 * days + 2) * DAY_MS).toISOString();
   const allRows: RawConfirmedCharge[] = [];
@@ -220,4 +242,60 @@ export async function fetchSalesReport(
   }
 
   return buildSalesReport(allRows, range, now);
+}
+
+export async function fetchSalesReport(
+  range: ReportRange,
+  now: Date = new Date()
+): Promise<SalesReportData> {
+  const { data, error } = await supabase.rpc('sales_report', { p_range: range });
+
+  if (error) {
+    if (isMissingRpcError(error, 'sales_report')) {
+      return await fetchSalesReportFallback(range, now);
+    }
+    throw new Error(error.message);
+  }
+
+  const parsed = salesReportRpcSchema.parse(data);
+  const totalCents = Math.round(parsed.totalCents);
+  const previousTotalCents = Math.round(parsed.previousTotalCents);
+  const totalCount = Math.round(parsed.totalCount);
+
+  let growthPercent: number | null;
+  if (previousTotalCents > 0) {
+    growthPercent = Math.round(((totalCents - previousTotalCents) / previousTotalCents) * 100);
+  } else if (totalCents === 0) {
+    growthPercent = 0;
+  } else {
+    growthPercent = null;
+  }
+
+  const series: SalesChartPoint[] = parsed.buckets.map((b) => ({
+    key: b.key,
+    label: b.label,
+    amountCents: Math.round(b.amountCents),
+    count: Math.round(b.count),
+  }));
+
+  const paymentMethods: PaymentMethodBreakdownItem[] = [
+    {
+      id: 'codi',
+      label: 'CoDi',
+      amountCents: totalCents,
+      count: totalCount,
+      percentage: totalCents > 0 ? 100 : 0,
+      color: '#7200D9',
+    },
+  ];
+
+  return {
+    range: parsed.range,
+    totalCents,
+    previousTotalCents,
+    totalCount,
+    growthPercent,
+    series,
+    paymentMethods,
+  };
 }

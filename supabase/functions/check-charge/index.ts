@@ -1,7 +1,12 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse } from '../_shared/errors.ts';
-import { RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
+import {
+  errorResponse,
+  jsonResponse,
+  logStructured,
+  withEdgeErrorHandling,
+} from '../_shared/errors.ts';
+import { PeyHttpError, RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
 import { reconcileSingleAwaitingCharge } from '../_shared/reconcileLogic.ts';
 import { chargeIdBodySchema } from '../_shared/schemas.ts';
 import {
@@ -21,7 +26,7 @@ export interface CheckChargeDeps {
 const TERMINAL_OR_REVIEW = new Set(['CONFIRMED', 'FAILED', 'UNDER_REVIEW']);
 
 export function createCheckChargeHandler(deps: CheckChargeDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('check_charge', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -61,30 +66,59 @@ export function createCheckChargeHandler(deps: CheckChargeDeps) {
       return jsonResponse(req, 200, toChargeDto(charge));
     }
 
-    if (claimed.status === 'AWAITING_PAYMENT') {
-      const updated = await reconcileSingleAwaitingCharge(claimed, deps.repo, deps.pey);
-      return jsonResponse(req, 200, toChargeDto(updated));
-    }
-
-    if ((claimed.status === 'EXPIRED' || claimed.status === 'CANCELLED') && claimed.pey_reference) {
-      const tx = await deps.pey.getTransaction(claimed.pey_reference);
-      if (tx.status === 'PAID') {
-        const updated =
-          tx.amountCents !== null && tx.amountCents !== claimed.amount_cents
-            ? claimed
-            : await deps.repo.applyTransition({
-                chargeId: claimed.id,
-                to: 'CONFIRMED',
-                peyReference: claimed.pey_reference,
-                peyTransactionId: tx.transactionId,
-                paidAt: tx.paidAt,
-              });
+    try {
+      if (claimed.status === 'AWAITING_PAYMENT') {
+        const updated = await reconcileSingleAwaitingCharge(claimed, deps.repo, deps.pey);
         return jsonResponse(req, 200, toChargeDto(updated));
       }
+
+      if ((claimed.status === 'EXPIRED' || claimed.status === 'CANCELLED') && claimed.pey_reference) {
+        const tx = await deps.pey.getTransaction(claimed.pey_reference);
+        if (tx.status === 'PAID') {
+          if (tx.amountCents === null || tx.amountCents !== claimed.amount_cents) {
+            logStructured('warn', 'check_charge.amount_mismatch', {
+              chargeId: claimed.id,
+              expectedCents: claimed.amount_cents,
+              receivedCents: tx.amountCents,
+            });
+            const reviewRow = await deps.repo.applyTransition({
+              chargeId: claimed.id,
+              to: 'UNDER_REVIEW',
+              peyReference: claimed.pey_reference,
+              peyTransactionId: tx.transactionId,
+              failureReason: 'AMOUNT_MISMATCH',
+            });
+            return jsonResponse(req, 200, toChargeDto(reviewRow));
+          }
+
+          const updated = await deps.repo.applyTransition({
+            chargeId: claimed.id,
+            to: 'CONFIRMED',
+            peyReference: claimed.pey_reference,
+            peyTransactionId: tx.transactionId,
+            paidAt: tx.paidAt,
+          });
+          return jsonResponse(req, 200, toChargeDto(updated));
+        }
+      }
+    } catch (error) {
+      if (error instanceof PeyHttpError || (error instanceof Error && error.name === 'AbortError')) {
+        logStructured('warn', 'check_charge.pey_error', {
+          chargeId: claimed.id,
+          reason: error.message,
+        });
+        return errorResponse(
+          req,
+          502,
+          'PEY_UNAVAILABLE',
+          'No pudimos consultar el estado del pago en este momento.'
+        );
+      }
+      throw error;
     }
 
     return jsonResponse(req, 200, toChargeDto(claimed));
-  };
+  });
 }
 
 if (import.meta.main) {

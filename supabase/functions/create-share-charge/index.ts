@@ -1,7 +1,7 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { requestPeyQrForCharge } from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse } from '../_shared/errors.ts';
+import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
 import { sha256Hex } from '../_shared/money.ts';
 import { RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
 import { createShareChargeBodySchema, uuidSchema } from '../_shared/schemas.ts';
@@ -10,6 +10,7 @@ import {
   createSupabaseEdgeRepository,
   type ChargeRow,
   type EdgeRepository,
+  type ReserveShareRpcResult,
 } from '../_shared/supabaseAdmin.ts';
 
 export interface CreateShareChargeDeps {
@@ -18,6 +19,7 @@ export interface CreateShareChargeDeps {
   pey: PeyAdapter;
   getChargeTtlSeconds?: () => number;
   getMaxLiveShares?: () => number;
+  getRateLimitPerMinute?: () => number;
 }
 
 function toShareChargeDto(row: ChargeRow) {
@@ -33,7 +35,7 @@ function toShareChargeDto(row: ChargeRow) {
 }
 
 export function createShareChargeHandler(deps: CreateShareChargeDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('create_share_charge', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -72,6 +74,22 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
       });
     }
 
+    const rateLimitPerMinute = deps.getRateLimitPerMinute?.() ?? 40;
+    const allowedByRate = await deps.repo.consumeRateLimit(
+      user.userId,
+      'create_share_charge',
+      rateLimitPerMinute,
+      60
+    );
+    if (!allowedByRate) {
+      return errorResponse(
+        req,
+        429,
+        'RATE_LIMITED',
+        'Demasiadas solicitudes de QR en el último minuto. Espera unos segundos.'
+      );
+    }
+
     const payload = bodyParsed.data;
     const ttlSeconds =
       deps.getChargeTtlSeconds?.() ??
@@ -91,9 +109,9 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
       })
     );
 
-    let reservedCharge: ChargeRow;
+    let reserved: ReserveShareRpcResult;
     try {
-      reservedCharge = await deps.repo.reserveShare({
+      reserved = await deps.repo.reserveShare({
         merchantId: user.userId,
         billId: payload.billId,
         participantId: payload.participantId ?? null,
@@ -133,6 +151,14 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
           'Ya hay demasiados QR activos al mismo tiempo para esta cuenta.'
         );
       }
+      if (msg.includes('TOO_MANY_PARTICIPANTS')) {
+        return errorResponse(
+          req,
+          409,
+          'TOO_MANY_PARTICIPANTS',
+          'Se alcanzó el límite de aportaciones para esta cuenta.'
+        );
+      }
       if (msg.includes('AMOUNT_EXCEEDS_BALANCE')) {
         return errorResponse(
           req,
@@ -160,16 +186,16 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
       throw err;
     }
 
-    // Si ya tiene QR o avanzó más allá de CREATING (idempotencia), devolver sin llamar a Pey
-    if (reservedCharge.status !== 'CREATING') {
-      return jsonResponse(req, 200, toShareChargeDto(reservedCharge));
+    // Replay idempotente o cobro que ya avanzó más allá de CREATING: devolver sin volver a llamar a Pey
+    if (reserved.isReplay || reserved.charge.status !== 'CREATING') {
+      return jsonResponse(req, 200, toShareChargeDto(reserved.charge));
     }
 
     const qrFlow = await requestPeyQrForCharge({
       req,
       repo: deps.repo,
       pey: deps.pey,
-      charge: reservedCharge,
+      charge: reserved.charge,
       merchantId: user.userId,
     });
     if (!qrFlow.ok) {
@@ -177,7 +203,7 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
     }
 
     return jsonResponse(req, 201, toShareChargeDto(qrFlow.charge));
-  };
+  });
 }
 
 if (import.meta.main) {

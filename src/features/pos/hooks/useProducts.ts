@@ -14,6 +14,7 @@ export function useProductsQuery(enabled = true) {
     queryKey: paymentKeys.products(),
     queryFn: fetchActiveProducts,
     enabled,
+    staleTime: 2 * 60_000,
   });
 }
 

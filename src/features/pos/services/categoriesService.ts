@@ -25,12 +25,22 @@ function normalizeDescription(description?: string | null): string | null {
   return trimmed.length > 0 ? trimmed.slice(0, 160) : null;
 }
 
+function isMissingRpcError(error: { code?: string; message: string }, fnName: string): boolean {
+  const lower = error.message.toLowerCase();
+  return (
+    error.code === 'PGRST202' ||
+    lower.includes('schema cache') ||
+    (lower.includes('could not find the function') && lower.includes(fnName))
+  );
+}
+
 export async function fetchActiveCategories(): Promise<PosCategory[]> {
   const { data, error } = await supabase
     .from('categories')
     .select(CATEGORY_SELECT)
     .eq('active', true)
-    .order('created_at', { ascending: true });
+    .order('created_at', { ascending: true })
+    .limit(200);
 
   if (error) {
     throw new Error(error.message);
@@ -92,51 +102,90 @@ export async function updateCategory(
   }
 
   const trimmedName = draft.name.trim();
-  const updatePayload: {
-    name: string;
-    description: string | null;
-    image_url?: string | null;
-  } = {
-    name: trimmedName,
-    description: normalizeDescription(draft.description),
-  };
+  const descriptionValue = normalizeDescription(draft.description);
+  const updateImage = resolvedImageUrl !== undefined;
 
-  if (resolvedImageUrl !== undefined) {
-    updatePayload.image_url = resolvedImageUrl;
-  }
+  const { data, error } = await supabase.rpc('update_pos_category', {
+    p_category_id: categoryId,
+    p_name: trimmedName,
+    p_description: descriptionValue,
+    p_image_url: updateImage ? (resolvedImageUrl ?? null) : null,
+    p_update_image: updateImage,
+  });
 
-  const { data, error } = await supabase
-    .from('categories')
-    .update(updatePayload)
-    .eq('id', categoryId)
-    .select(CATEGORY_SELECT)
-    .single();
+  if (error) {
+    if (isMissingRpcError(error, 'update_pos_category')) {
+      const updatePayload: {
+        name: string;
+        description: string | null;
+        image_url?: string | null;
+      } = {
+        name: trimmedName,
+        description: descriptionValue,
+      };
+      if (updateImage) {
+        updatePayload.image_url = resolvedImageUrl;
+      }
 
-  if (error || !data) {
-    if (error?.code === '23505') {
+      const fallback = await supabase
+        .from('categories')
+        .update(updatePayload)
+        .eq('id', categoryId)
+        .select(CATEGORY_SELECT)
+        .single();
+
+      if (fallback.error || !fallback.data) {
+        if (fallback.error?.code === '23505') {
+          throw new Error('Ya existe una categoría activa con ese nombre.');
+        }
+        throw new Error(fallback.error?.message ?? 'No se pudo actualizar la categoría.');
+      }
+
+      await supabase
+        .from('products')
+        .update({ category: trimmedName })
+        .eq('category_id', categoryId);
+
+      return mapCategoryRow(fallback.data);
+    }
+
+    if (error.code === '23505') {
       throw new Error('Ya existe una categoría activa con ese nombre.');
     }
-    throw new Error(error?.message ?? 'No se pudo actualizar la categoría.');
+    throw new Error(error.message);
   }
 
-  // Mantener sincronizado el texto de categoría en productos vinculados
-  await supabase.from('products').update({ category: trimmedName }).eq('category_id', categoryId);
+  if (!data) {
+    throw new Error('No se pudo actualizar la categoría.');
+  }
 
   return mapCategoryRow(data);
 }
 
 export async function archiveCategory(categoryId: string): Promise<void> {
-  await supabase
-    .from('products')
-    .update({ category_id: null, category: 'General' })
-    .eq('category_id', categoryId);
-
-  const { error } = await supabase
-    .from('categories')
-    .update({ active: false })
-    .eq('id', categoryId);
+  const { error } = await supabase.rpc('archive_pos_category', {
+    p_category_id: categoryId,
+  });
 
   if (error) {
+    if (isMissingRpcError(error, 'archive_pos_category')) {
+      const productsRes = await supabase
+        .from('products')
+        .update({ category_id: null, category: 'General' })
+        .eq('category_id', categoryId);
+      if (productsRes.error) {
+        throw new Error(productsRes.error.message);
+      }
+
+      const fallback = await supabase
+        .from('categories')
+        .update({ active: false })
+        .eq('id', categoryId);
+      if (fallback.error) {
+        throw new Error(fallback.error.message);
+      }
+      return;
+    }
     throw new Error(error.message);
   }
 }

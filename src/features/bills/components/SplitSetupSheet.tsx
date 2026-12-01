@@ -66,6 +66,7 @@ export function SplitSetupSheet({
   ]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const maxPeople = useMemo(() => getMaxEqualPeopleForTotal(totalCents), [totalCents]);
   const clampedPeople = Math.max(MIN_EQUAL_PEOPLE, Math.min(maxPeople, people));
@@ -122,8 +123,9 @@ export function SplitSetupSheet({
   };
 
   const handleCreateBill = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || isSubmittingRef.current) return;
 
+    isSubmittingRef.current = true;
     setErrorMessage(null);
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = generateIdempotencyKey();
@@ -168,6 +170,8 @@ export function SplitSetupSheet({
       setErrorMessage(
         error instanceof Error ? error.message : 'No pudimos crear la cuenta compartida.'
       );
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 

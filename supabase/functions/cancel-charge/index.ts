@@ -1,6 +1,6 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse } from '../_shared/errors.ts';
+import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
 import { chargeIdBodySchema } from '../_shared/schemas.ts';
 import {
   createSupabaseAdminClient,
@@ -15,7 +15,7 @@ export interface CancelChargeDeps {
 }
 
 export function createCancelChargeHandler(deps: CancelChargeDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('cancel_charge', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -51,7 +51,7 @@ export function createCancelChargeHandler(deps: CancelChargeDeps) {
     });
 
     return jsonResponse(req, 200, toChargeDto(updated));
-  };
+  });
 }
 
 if (import.meta.main) {

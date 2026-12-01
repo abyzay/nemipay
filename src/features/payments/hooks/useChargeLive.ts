@@ -11,6 +11,15 @@ type DbChargeRow = Database['public']['Tables']['charges']['Row'];
 
 const CHECK_FALLBACK_INTERVAL_MS = 8_000;
 
+function isAppForegroundActive(): boolean {
+  const nativeActive = AppState.currentState === undefined || AppState.currentState === 'active';
+  const webVisible =
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    document.visibilityState === 'visible';
+  return nativeActive && webVisible;
+}
+
 export function useChargeLive(chargeId: string | undefined) {
   const queryClient = useQueryClient();
 
@@ -66,18 +75,20 @@ export function useChargeLive(chargeId: string | undefined) {
       )
       .subscribe();
 
-    const intervalId = setInterval(syncFromCheck, CHECK_FALLBACK_INTERVAL_MS);
+    const intervalId = setInterval(() => {
+      if (isAppForegroundActive()) {
+        syncFromCheck();
+      }
+    }, CHECK_FALLBACK_INTERVAL_MS);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        void queryClient.invalidateQueries({ queryKey: paymentKeys.charge(chargeId) });
         syncFromCheck();
       }
     });
 
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void queryClient.invalidateQueries({ queryKey: paymentKeys.charge(chargeId) });
         syncFromCheck();
       }
     };

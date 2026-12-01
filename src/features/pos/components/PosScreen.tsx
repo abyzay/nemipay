@@ -101,6 +101,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const idempotencyKeyRef = useRef<string | null>(null);
+  const isSubmittingChargeRef = useRef(false);
   const lastSingleTapRef = useRef<{ productId: string; previousActiveId: string | null } | null>(
     null
   );
@@ -341,10 +342,11 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
       return;
     }
 
-    if (totalCents < 100 || createChargeMutation.isPending) {
+    if (totalCents < 100 || createChargeMutation.isPending || isSubmittingChargeRef.current) {
       return;
     }
 
+    isSubmittingChargeRef.current = true;
     setErrorMessage(null);
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = generateIdempotencyKey();
@@ -373,6 +375,8 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'No pudimos generar el cobro CoDi.');
+    } finally {
+      isSubmittingChargeRef.current = false;
     }
   };
 

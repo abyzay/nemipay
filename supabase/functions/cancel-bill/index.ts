@@ -1,6 +1,11 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse, logStructured } from '../_shared/errors.ts';
+import {
+  errorResponse,
+  jsonResponse,
+  logStructured,
+  withEdgeErrorHandling,
+} from '../_shared/errors.ts';
 import { billIdBodySchema } from '../_shared/schemas.ts';
 import {
   createSupabaseAdminClient,
@@ -14,7 +19,7 @@ export interface CancelBillDeps {
 }
 
 export function createCancelBillHandler(deps: CancelBillDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('cancel_bill', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -68,7 +73,7 @@ export function createCancelBillHandler(deps: CancelBillDeps) {
       }
       throw err;
     }
-  };
+  });
 }
 
 if (import.meta.main) {

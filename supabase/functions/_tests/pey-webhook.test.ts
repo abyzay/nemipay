@@ -182,3 +182,83 @@ Deno.test(
     assertEquals(repo.transitionCallsToConfirmed, 1);
   }
 );
+
+Deno.test(
+  'pey-webhook confirma cobro aún en estado CREATING y permite reintentar tras error transitorio',
+  async () => {
+    const repo = new InMemoryEdgeRepository();
+    const pey = new FakePeyAdapter();
+    const charge = seedCharge(repo, { status: 'CREATING', pey_reference: null });
+
+    let shouldFail = true;
+    const flakyRepo = Object.create(repo) as InMemoryEdgeRepository;
+    flakyRepo.applyTransition = async (params) => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error('DB_TRANSIENT_ERROR');
+      }
+      return await repo.applyTransition(params);
+    };
+
+    const handler = createPeyWebhookHandler({ repo: flakyRepo, pey });
+    const payload = {
+      type: 'codi.qr.payment_received',
+      amount: 80,
+      codiQrId: 'qr-late-creating',
+      transactionId: 'tx-creating-1',
+      datePaid: Math.floor(Date.now() / 1000),
+      metadata: { externalMetadata: { chargeId: charge.id } },
+    };
+
+    const r1 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_retry_1', payload));
+    assertEquals(r1.status, 500);
+    assertEquals((await repo.getChargeById(charge.id))?.status, 'CREATING');
+
+    const r2 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_retry_1', payload));
+    assertEquals(r2.status, 200);
+    assertEquals((await repo.getChargeById(charge.id))?.status, 'CONFIRMED');
+  }
+);
+
+Deno.test(
+  'pey-webhook devuelve 400 (no 401) si firma es válida pero payload es inválido, y detecta pey_reference distinto',
+  async () => {
+    const repo = new InMemoryEdgeRepository();
+    const pey = new FakePeyAdapter();
+    const handler = createPeyWebhookHandler({ repo, pey });
+
+    const ts = Math.floor(Date.now() / 1000);
+    const badRaw = '{invalid-json';
+    const badSig = await signStandardWebhook(pey.webhookSecret, 'msg_bad_json', ts, badRaw);
+    const badRes = await handler(
+      new Request('http://localhost/pey-webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': 'msg_bad_json',
+          'webhook-timestamp': String(ts),
+          'webhook-signature': badSig,
+        },
+        body: badRaw,
+      })
+    );
+    assertEquals(badRes.status, 400);
+    assertEquals(repo.webhookEvents.get('msg_bad_json')?.processed_at, null);
+
+    const charge = seedCharge(repo, { pey_reference: 'expected-ref' });
+    const mismatchRes = await handler(
+      await makeSignedRequest(pey.webhookSecret, 'msg_ref_mismatch', {
+        type: 'codi.qr.payment_received',
+        amount: 80,
+        codiQrId: 'different-ref',
+        transactionId: 'tx-ref-bad',
+        datePaid: ts,
+        metadata: { externalMetadata: { chargeId: charge.id } },
+      })
+    );
+    assertEquals(mismatchRes.status, 200);
+    const updated = await repo.getChargeById(charge.id);
+    assertEquals(updated?.status, 'UNDER_REVIEW');
+    assertEquals(updated?.failure_reason, 'PEY_REFERENCE_MISMATCH');
+  }
+);

@@ -1,5 +1,15 @@
-import { errorResponse, jsonResponse, logStructured } from '../_shared/errors.ts';
-import { RealPeyAdapter, type PeyAdapter, type VerifiedPeyWebhook } from '../_shared/pey.ts';
+import {
+  errorResponse,
+  jsonResponse,
+  logStructured,
+  withEdgeErrorHandling,
+} from '../_shared/errors.ts';
+import {
+  RealPeyAdapter,
+  WebhookSignatureError,
+  type PeyAdapter,
+  type VerifiedPeyWebhook,
+} from '../_shared/pey.ts';
 import {
   createSupabaseAdminClient,
   createSupabaseEdgeRepository,
@@ -12,7 +22,7 @@ export interface PeyWebhookDeps {
 }
 
 export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('pey_webhook', async (req: Request): Promise<Response> => {
     if (req.method !== 'POST') {
       return errorResponse(req, 405, 'METHOD_NOT_ALLOWED', 'Método no permitido.');
     }
@@ -24,20 +34,46 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
     try {
       verified = await deps.pey.verifyWebhook(rawBody, req.headers);
     } catch (error) {
-      logStructured('warn', 'webhook.invalid_signature', {
-        webhookId: req.headers.get('webhook-id') ?? null,
-        reason: error instanceof Error ? error.message : 'invalid',
+      if (error instanceof WebhookSignatureError) {
+        logStructured('warn', 'webhook.invalid_signature', {
+          webhookId: req.headers.get('webhook-id') ?? null,
+          reason: error.message,
+        });
+        return errorResponse(req, 401, 'INVALID_SIGNATURE', 'Firma de webhook inválida.');
+      }
+
+      const webhookId = req.headers.get('webhook-id')?.trim() ?? null;
+      const reason = error instanceof Error ? error.message : 'invalid_payload';
+      logStructured('warn', 'webhook.invalid_payload', {
+        webhookId,
+        reason,
       });
-      return errorResponse(req, 401, 'INVALID_SIGNATURE', 'Firma de webhook inválida.');
+
+      if (webhookId) {
+        try {
+          const { claimed } = await deps.repo.claimWebhookEvent({
+            webhookId,
+            type: null,
+            payload: { rawBody },
+          });
+          if (claimed) {
+            await deps.repo.markWebhookProcessed(webhookId, reason);
+          }
+        } catch {
+          // Ignorar fallo secundario de auditoría
+        }
+      }
+
+      return errorResponse(req, 400, 'INVALID_WEBHOOK_PAYLOAD', 'Payload de webhook inválido.');
     }
 
-    const { inserted } = await deps.repo.insertWebhookEvent({
+    const { claimed } = await deps.repo.claimWebhookEvent({
       webhookId: verified.webhookId,
       type: verified.type,
       payload: verified.rawPayload,
     });
 
-    if (!inserted) {
+    if (!claimed) {
       return jsonResponse(req, 200, { received: true, deduplicated: true });
     }
 
@@ -66,6 +102,25 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
         return jsonResponse(req, 200, { received: true, matched: false });
       }
 
+      if (
+        charge.pey_reference &&
+        verified.peyReference &&
+        charge.pey_reference !== verified.peyReference
+      ) {
+        logStructured('warn', 'webhook.pey_reference_mismatch', {
+          webhookId: verified.webhookId,
+          chargeId: charge.id,
+        });
+        const reviewRow = await deps.repo.applyTransition({
+          chargeId: charge.id,
+          to: 'UNDER_REVIEW',
+          peyTransactionId: verified.transactionId,
+          failureReason: 'PEY_REFERENCE_MISMATCH',
+        });
+        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        return jsonResponse(req, 200, { received: true, status: reviewRow.status });
+      }
+
       if (verified.amountCents === null || verified.amountCents !== charge.amount_cents) {
         logStructured('warn', 'webhook.amount_mismatch', {
           webhookId: verified.webhookId,
@@ -73,7 +128,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           expectedCents: charge.amount_cents,
           receivedCents: verified.amountCents,
         });
-        await deps.repo.applyTransition({
+        const reviewRow = await deps.repo.applyTransition({
           chargeId: charge.id,
           to: 'UNDER_REVIEW',
           peyReference: verified.peyReference ?? charge.pey_reference,
@@ -81,7 +136,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           failureReason: 'AMOUNT_MISMATCH',
         });
         await deps.repo.markWebhookProcessed(verified.webhookId, null);
-        return jsonResponse(req, 200, { received: true, status: 'UNDER_REVIEW' });
+        return jsonResponse(req, 200, { received: true, status: reviewRow.status });
       }
 
       const updated = await deps.repo.applyTransition({
@@ -93,11 +148,19 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
       });
 
       await deps.repo.markWebhookProcessed(verified.webhookId, null);
-      logStructured('info', 'webhook.charge_confirmed', {
-        webhookId: verified.webhookId,
-        chargeId: updated.id,
-        paidAfterExpiry: updated.paid_after_expiry,
-      });
+      if (updated.status === 'CONFIRMED') {
+        logStructured('info', 'webhook.charge_confirmed', {
+          webhookId: verified.webhookId,
+          chargeId: updated.id,
+          paidAfterExpiry: updated.paid_after_expiry,
+        });
+      } else {
+        logStructured('warn', 'webhook.transition_not_applied', {
+          webhookId: verified.webhookId,
+          chargeId: updated.id,
+          status: updated.status,
+        });
+      }
 
       return jsonResponse(req, 200, { received: true, status: updated.status });
     } catch (error) {
@@ -109,7 +172,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
       });
       return errorResponse(req, 500, 'WEBHOOK_PROCESSING_FAILED', 'Error procesando webhook.');
     }
-  };
+  });
 }
 
 if (import.meta.main) {

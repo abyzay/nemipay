@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { paymentKeys } from '@/features/payments/queries/keys';
@@ -11,6 +11,15 @@ import type { BillDetail } from '../types';
 const DETAIL_FALLBACK_INTERVAL_MS = 10_000;
 const ACTIVE_CHECK_INTERVAL_MS = 8_000;
 
+function isAppForegroundActive(): boolean {
+  const nativeActive = AppState.currentState === undefined || AppState.currentState === 'active';
+  const webVisible =
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    document.visibilityState === 'visible';
+  return nativeActive && webVisible;
+}
+
 export function useBillLive(billId: string | undefined) {
   const queryClient = useQueryClient();
 
@@ -22,19 +31,52 @@ export function useBillLive(billId: string | undefined) {
   });
 
   const billStatus = query.data?.bill.status;
+  const collectedCents = query.data?.bill.collectedCents;
   const isTerminal =
     billStatus === 'PAID' || billStatus === 'CANCELLED' || billStatus === 'EXPIRED';
+
+  const prevBillStateRef = useRef<{ status: string; collectedCents: number } | null>(null);
+
+  useEffect(() => {
+    prevBillStateRef.current = null;
+  }, [billId]);
+
+  useEffect(() => {
+    if (billStatus === undefined || collectedCents === undefined) {
+      return;
+    }
+    const prev = prevBillStateRef.current;
+    prevBillStateRef.current = { status: billStatus, collectedCents };
+    if (!prev) {
+      return;
+    }
+    if (prev.status !== billStatus || prev.collectedCents !== collectedCents) {
+      void queryClient.invalidateQueries({ queryKey: billKeys.open() });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements() });
+    }
+  }, [billStatus, collectedCents, queryClient]);
 
   useEffect(() => {
     if (!billId || isTerminal) {
       return;
     }
 
+    let isDisposed = false;
+    let realtimeQueued = false;
+
     const refreshDetail = () => {
+      if (isDisposed) return;
       void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId) });
-      void queryClient.invalidateQueries({ queryKey: billKeys.open() });
-      void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
-      void queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements() });
+    };
+
+    const scheduleRealtimeRefresh = () => {
+      if (realtimeQueued || isDisposed) return;
+      realtimeQueued = true;
+      void Promise.resolve().then(() => {
+        realtimeQueued = false;
+        refreshDetail();
+      });
     };
 
     const channelSuffix = Math.random().toString(36).slice(2, 8);
@@ -48,9 +90,7 @@ export function useBillLive(billId: string | undefined) {
           table: 'bills',
           filter: `id=eq.${billId}`,
         },
-        () => {
-          refreshDetail();
-        }
+        scheduleRealtimeRefresh
       )
       .on(
         'postgres_changes',
@@ -60,13 +100,15 @@ export function useBillLive(billId: string | undefined) {
           table: 'charges',
           filter: `bill_id=eq.${billId}`,
         },
-        () => {
-          refreshDetail();
-        }
+        scheduleRealtimeRefresh
       )
       .subscribe();
 
-    const detailIntervalId = setInterval(refreshDetail, DETAIL_FALLBACK_INTERVAL_MS);
+    const detailIntervalId = setInterval(() => {
+      if (isAppForegroundActive()) {
+        refreshDetail();
+      }
+    }, DETAIL_FALLBACK_INTERVAL_MS);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -85,6 +127,7 @@ export function useBillLive(billId: string | undefined) {
     }
 
     return () => {
+      isDisposed = true;
       clearInterval(detailIntervalId);
       appStateSub.remove();
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -104,22 +147,20 @@ export function useActiveSharePolling(
 ) {
   const queryClient = useQueryClient();
 
-  // El front solo consulta check-charge para la diapositiva activa (~8 s); el Cron cubre las demás
+  // El front solo consulta check-charge para la diapositiva activa (~8 s) cuando la app está activa
   useEffect(() => {
     if (!billId || !activeChargeId || isTerminal) {
       return;
     }
 
     const pollActive = () => {
+      if (!isAppForegroundActive()) {
+        return;
+      }
       void checkCharge(activeChargeId)
         .then((updated) => {
           if (updated.status !== 'AWAITING_PAYMENT') {
             void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId) });
-            void queryClient.invalidateQueries({ queryKey: billKeys.open() });
-            if (updated.status === 'CONFIRMED') {
-              void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
-              void queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements() });
-            }
           }
         })
         .catch(() => {

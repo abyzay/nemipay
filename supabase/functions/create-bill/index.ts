@@ -1,7 +1,12 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { resolveOrderTotalAndConcept } from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse, logStructured } from '../_shared/errors.ts';
+import {
+  errorResponse,
+  jsonResponse,
+  logStructured,
+  withEdgeErrorHandling,
+} from '../_shared/errors.ts';
 import { sha256Hex } from '../_shared/money.ts';
 import {
   createBillBodySchema,
@@ -22,10 +27,11 @@ export interface CreateBillDeps {
   repo: EdgeRepository;
   getMaxChargeCents?: () => number;
   getBillTtlSeconds?: () => number;
+  getRateLimitPerMinute?: () => number;
 }
 
 export function createBillHandler(deps: CreateBillDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('create_bill', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -70,21 +76,34 @@ export function createBillHandler(deps: CreateBillDeps) {
     const billTtlSeconds =
       deps.getBillTtlSeconds?.() ??
       (Number.parseInt(Deno.env.get('BILL_TTL_SECONDS') ?? '600', 10) || 600);
+    const rateLimitPerMinute = deps.getRateLimitPerMinute?.() ?? 20;
 
     const payload: CreateBillBodyInput = bodyParsed.data;
 
-    const resolved = await resolveOrderTotalAndConcept({
-      req,
-      repo: deps.repo,
-      merchantId: user.userId,
-      payload:
-        'items' in payload && payload.items
-          ? { items: payload.items }
-          : { amountCents: payload.amountCents!, concept: payload.concept },
-      minAmountCents: 200,
-      maxChargeCents,
-      defaultConcept: 'Cuenta compartida',
-    });
+    const [allowedByRate, resolved] = await Promise.all([
+      deps.repo.consumeRateLimit(user.userId, 'create_bill', rateLimitPerMinute, 60),
+      resolveOrderTotalAndConcept({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+        payload:
+          'items' in payload && payload.items
+            ? { items: payload.items }
+            : { amountCents: payload.amountCents!, concept: payload.concept },
+        minAmountCents: 200,
+        maxChargeCents,
+        defaultConcept: 'Cuenta compartida',
+      }),
+    ]);
+
+    if (!allowedByRate) {
+      return errorResponse(
+        req,
+        429,
+        'RATE_LIMITED',
+        'Demasiadas cuentas creadas en el último minuto. Espera unos segundos.'
+      );
+    }
     if (!resolved.ok) {
       return resolved.response;
     }
@@ -205,7 +224,7 @@ export function createBillHandler(deps: CreateBillDeps) {
       }
       throw err;
     }
-  };
+  });
 }
 
 if (import.meta.main) {

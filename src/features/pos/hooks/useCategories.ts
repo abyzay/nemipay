@@ -13,6 +13,7 @@ export function useCategoriesQuery(enabled = true) {
     queryKey: paymentKeys.categories(),
     queryFn: fetchActiveCategories,
     enabled,
+    staleTime: 2 * 60_000,
   });
 }
 

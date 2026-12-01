@@ -171,7 +171,8 @@ export async function fetchActiveProducts(): Promise<PosProduct[]> {
     .from('products')
     .select(PRODUCT_EXTENDED_SELECT)
     .eq('active', true)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(500);
 
   if (error) {
     if (isMissingExtendedColumnError(error.message)) {
@@ -179,7 +180,8 @@ export async function fetchActiveProducts(): Promise<PosProduct[]> {
         .from('products')
         .select(PRODUCT_BASE_SELECT)
         .eq('active', true)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(500);
 
       if (fallback.error) {
         throw new Error(fallback.error.message);
@@ -335,24 +337,25 @@ export async function updateProduct(
     updatePayload.image_url = resolvedImageUrl;
   }
 
-  const { data, error } = await supabase
-    .from('products')
-    .update(updatePayload)
-    .eq('id', productId)
-    .select(PRODUCT_EXTENDED_SELECT)
-    .single();
+  let updateQuery = supabase.from('products').update(updatePayload).eq('id', productId);
+  if (merchantId) {
+    updateQuery = updateQuery.eq('merchant_id', merchantId);
+  }
+  const { data, error } = await updateQuery.select(PRODUCT_EXTENDED_SELECT).single();
 
   if (error) {
     if (isMissingExtendedColumnError(error.message)) {
-      const fallback = await supabase
+      let fallbackQuery = supabase
         .from('products')
         .update({
           name: draft.name.trim(),
           price_cents: draft.priceCents,
         })
-        .eq('id', productId)
-        .select(PRODUCT_BASE_SELECT)
-        .single();
+        .eq('id', productId);
+      if (merchantId) {
+        fallbackQuery = fallbackQuery.eq('merchant_id', merchantId);
+      }
+      const fallback = await fallbackQuery.select(PRODUCT_BASE_SELECT).single();
 
       if (fallback.error || !fallback.data) {
         throw new Error(fallback.error?.message ?? 'No se pudo actualizar el producto o servicio.');
@@ -370,8 +373,12 @@ export async function updateProduct(
   return mapProductRow(data);
 }
 
-export async function archiveProduct(productId: string): Promise<void> {
-  const { error } = await supabase.from('products').update({ active: false }).eq('id', productId);
+export async function archiveProduct(productId: string, merchantId?: string): Promise<void> {
+  let query = supabase.from('products').update({ active: false }).eq('id', productId);
+  if (merchantId) {
+    query = query.eq('merchant_id', merchantId);
+  }
+  const { error } = await query;
 
   if (error) {
     throw new Error(error.message);

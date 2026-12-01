@@ -24,7 +24,7 @@ export async function reconcileSingleAwaitingCharge(
 
   const tx = await pey.getTransaction(charge.pey_reference);
   if (tx.status === 'PAID') {
-    if (tx.amountCents !== null && tx.amountCents !== charge.amount_cents) {
+    if (tx.amountCents === null || tx.amountCents !== charge.amount_cents) {
       logStructured('warn', 'reconcile.amount_mismatch', {
         chargeId: charge.id,
         expectedCents: charge.amount_cents,

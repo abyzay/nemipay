@@ -527,3 +527,61 @@ Deno.test(
     assertEquals(repo.bills.get(bill2.billId)?.overpaid_cents, 0);
   }
 );
+
+Deno.test(
+  'create-share-charge no vuelve a llamar a Pey en replay idempotente cuando el cobro sigue en CREATING',
+  async () => {
+    const { createBill, createShareCharge, pey } = setup();
+    const billRes = await createBill(
+      new Request('http://localhost/create-bill', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer valid-a',
+          'Content-Type': 'application/json',
+          'Idempotency-Key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          amountCents: 6000,
+          concept: 'Mesa Replay',
+          split: { mode: 'EQUAL', people: 2 },
+        }),
+      })
+    );
+    const bill = await billRes.json();
+    const p1 = bill.participants[0];
+
+    pey.failNextCreateWithStatus = 504;
+    const key = crypto.randomUUID();
+
+    const r1 = await createShareCharge(
+      new Request('http://localhost/create-share-charge', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer valid-a',
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ billId: bill.billId, participantId: p1.id }),
+      })
+    );
+    assertEquals(r1.status, 502);
+    assertEquals((await r1.json()).code, 'PEY_UNCERTAIN');
+    assertEquals(pey.createCalls, 1);
+
+    // Replay con la misma key mientras el cobro sigue en CREATING -> 200 sin llamar a Pey
+    const r2 = await createShareCharge(
+      new Request('http://localhost/create-share-charge', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer valid-a',
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ billId: bill.billId, participantId: p1.id }),
+      })
+    );
+    assertEquals(r2.status, 200);
+    assertEquals((await r2.json()).status, 'CREATING');
+    assertEquals(pey.createCalls, 1);
+  }
+);

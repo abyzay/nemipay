@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -50,6 +50,8 @@ export function ChargeScreen({ chargeId, onBackPress }: ChargeScreenProps) {
   const [confirmExitVisible, setConfirmExitVisible] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const regenerateKeyRef = useRef<{ chargeId: string; key: string } | null>(null);
+  const isRegeneratingRef = useRef(false);
 
   const qrSize = useMemo(() => {
     const available = Math.max(220, Math.min(280, windowWidth - 116));
@@ -106,10 +108,18 @@ export function ChargeScreen({ chargeId, onBackPress }: ChargeScreenProps) {
   };
 
   const handleRegenerateCharge = async () => {
-    if (!charge || createChargeMutation.isPending) {
+    if (!charge || createChargeMutation.isPending || isRegeneratingRef.current) {
       return;
     }
+    isRegeneratingRef.current = true;
     setActionError(null);
+    if (!regenerateKeyRef.current || regenerateKeyRef.current.chargeId !== charge.id) {
+      regenerateKeyRef.current = {
+        chargeId: charge.id,
+        key: generateIdempotencyKey(),
+      };
+    }
+
     try {
       const nextCharge = await createChargeMutation.mutateAsync({
         input:
@@ -124,11 +134,14 @@ export function ChargeScreen({ chargeId, onBackPress }: ChargeScreenProps) {
                 amountCents: charge.amountCents,
                 concept: charge.concept,
               },
-        idempotencyKey: generateIdempotencyKey(),
+        idempotencyKey: regenerateKeyRef.current.key,
       });
+      regenerateKeyRef.current = null;
       router.replace({ pathname: '/collect', params: { chargeId: nextCharge.id } });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'No se pudo generar un nuevo cobro.');
+    } finally {
+      isRegeneratingRef.current = false;
     }
   };
 

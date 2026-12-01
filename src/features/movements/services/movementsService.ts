@@ -121,18 +121,15 @@ export async function fetchMovementsPage({
   search = '',
 }: FetchMovementsPageParams = {}): Promise<MovementsPage> {
   const from = page * pageSize;
-  const to = from + pageSize - 1;
+  const toWithLookahead = from + pageSize;
 
   let query = supabase
     .from('charges')
     .select(
-      'id, concept, amount_cents, currency, status, paid_after_expiry, paid_at, bill_id, created_at',
-      {
-        count: 'exact',
-      }
+      'id, concept, amount_cents, currency, status, paid_after_expiry, paid_at, bill_id, created_at'
     )
     .order('created_at', { ascending: false })
-    .range(from, to);
+    .range(from, toWithLookahead);
 
   if (filter === 'received') {
     query = query.eq('status', 'CONFIRMED');
@@ -147,13 +144,15 @@ export async function fetchMovementsPage({
     query = query.ilike('concept', `%${trimmedSearch}%`);
   }
 
-  const { data, error, count } = await query;
+  const { data, error } = await query;
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const rows = data ?? [];
+  const allRows = data ?? [];
+  const hasMore = allRows.length > pageSize;
+  const rows = hasMore ? allRows.slice(0, pageSize) : allRows;
   const items: TodayMovement[] = rows.map((row) => {
     const timestamp = row.paid_at ?? row.created_at;
     return {
@@ -169,12 +168,10 @@ export async function fetchMovementsPage({
     };
   });
 
-  const hasMore = count !== null ? from + rows.length < count : rows.length === pageSize;
-
   return {
     items,
     nextPage: hasMore ? page + 1 : null,
-    totalCount: count ?? null,
+    totalCount: null,
   };
 }
 

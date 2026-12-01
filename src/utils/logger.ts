@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|token|access_?token|refresh_?token|password|secret|pin|api_?key|cookie|set-cookie)$/i;
+  /^(authorization|token|access_?token|refresh_?token|password|secret|pin|api_?key|cookie|set-cookie|clabe|qr_?payload|qrPayload|pey_?(reference|transaction_?id)|peyReference|peyTransactionId|idempotency_?key|phone|email)$/i;
 
 function sanitizeValue(value: unknown, depth = 0): unknown {
   if (depth > 4 || value === null || value === undefined) {

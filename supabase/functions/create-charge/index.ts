@@ -1,7 +1,7 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { requestPeyQrForCharge, resolveOrderTotalAndConcept } from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
-import { errorResponse, jsonResponse } from '../_shared/errors.ts';
+import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
 import { sha256Hex } from '../_shared/money.ts';
 import { RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
 import {
@@ -27,7 +27,7 @@ export interface CreateChargeDeps {
 }
 
 export function createChargeHandler(deps: CreateChargeDeps) {
-  return async (req: Request): Promise<Response> => {
+  return withEdgeErrorHandling('create_charge', async (req: Request): Promise<Response> => {
     const preflight = handleCorsPreflight(req);
     if (preflight) return preflight;
 
@@ -104,9 +104,22 @@ export function createChargeHandler(deps: CreateChargeDeps) {
       return jsonResponse(req, 200, toChargeDto(existing));
     }
 
-    const oneMinuteAgoIso = new Date(Date.now() - 60_000).toISOString();
-    const recentCount = await deps.repo.countRecentCharges(user.userId, oneMinuteAgoIso);
-    if (recentCount >= rateLimitPerMinute) {
+    const [allowedByRate, resolved] = await Promise.all([
+      deps.repo.consumeRateLimit(user.userId, 'create_charge', rateLimitPerMinute, 60),
+      resolveOrderTotalAndConcept({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+        payload:
+          'items' in payload && payload.items
+            ? { items: payload.items }
+            : { amountCents: payload.amountCents!, concept: payload.concept },
+        minAmountCents: 100,
+        maxChargeCents,
+      }),
+    ]);
+
+    if (!allowedByRate) {
       return errorResponse(
         req,
         429,
@@ -114,18 +127,6 @@ export function createChargeHandler(deps: CreateChargeDeps) {
         'Demasiados cobros en el último minuto. Espera unos segundos.'
       );
     }
-
-    const resolved = await resolveOrderTotalAndConcept({
-      req,
-      repo: deps.repo,
-      merchantId: user.userId,
-      payload:
-        'items' in payload && payload.items
-          ? { items: payload.items }
-          : { amountCents: payload.amountCents!, concept: payload.concept },
-      minAmountCents: 100,
-      maxChargeCents,
-    });
     if (!resolved.ok) {
       return resolved.response;
     }
@@ -172,7 +173,7 @@ export function createChargeHandler(deps: CreateChargeDeps) {
     }
 
     return jsonResponse(req, 201, toChargeDto(qrFlow.charge));
-  };
+  });
 }
 
 if (import.meta.main) {

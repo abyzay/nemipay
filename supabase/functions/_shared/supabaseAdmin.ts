@@ -161,8 +161,22 @@ export function createSupabaseAdminClient(): SupabaseClient {
   });
 }
 
+const CHARGE_COLUMNS =
+  'id, merchant_id, amount_cents, currency, concept, items, status, idempotency_key, request_hash, pey_reference, pey_transaction_id, qr_payload, expires_at, paid_at, paid_after_expiry, failure_reason, last_checked_at, bill_id, participant_id, created_at, updated_at';
+
+export interface ReserveShareRpcResult {
+  isReplay: boolean;
+  charge: ChargeRow;
+}
+
 export interface EdgeRepository {
   countRecentCharges(merchantId: string, sinceIso: string): Promise<number>;
+  consumeRateLimit(
+    merchantId: string,
+    action: string,
+    limit: number,
+    windowSeconds: number
+  ): Promise<boolean>;
   findChargeByIdempotencyKey(merchantId: string, idempotencyKey: string): Promise<ChargeRow | null>;
   findActiveProductsByIds(merchantId: string, productIds: string[]): Promise<ProductRow[]>;
   insertCreatingCharge(input: {
@@ -186,12 +200,14 @@ export interface EdgeRepository {
     paidAt?: string | null;
     failureReason?: string | null;
   }): Promise<ChargeRow>;
-  insertWebhookEvent(input: {
+  claimWebhookEvent(input: {
     webhookId: string;
     type: string | null;
     payload: unknown;
-  }): Promise<{ inserted: boolean; eventId: string | null }>;
+  }): Promise<{ claimed: boolean; eventId: string | null }>;
   markWebhookProcessed(webhookId: string, error?: string | null): Promise<void>;
+  acquireReconcileLease(name: string, ttlSeconds: number): Promise<boolean>;
+  releaseReconcileLease(name: string): Promise<void>;
   listChargesForReconciliation(limit: number): Promise<ChargeRow[]>;
   createBill(input: {
     merchantId: string;
@@ -215,7 +231,7 @@ export interface EdgeRepository {
     requestHash: string;
     ttlSeconds: number;
     maxLiveShares: number;
-  }): Promise<ChargeRow>;
+  }): Promise<ReserveShareRpcResult>;
   cancelBill(merchantId: string, billId: string): Promise<BillRow>;
   expireStaleBills(): Promise<number>;
 }
@@ -232,10 +248,21 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
       return count ?? 0;
     },
 
+    async consumeRateLimit(merchantId, action, limit, windowSeconds) {
+      const { data, error } = await client.rpc('consume_merchant_rate_limit', {
+        p_merchant_id: merchantId,
+        p_action: action,
+        p_limit: limit,
+        p_window_seconds: windowSeconds,
+      });
+      if (error) throw new Error(error.message);
+      return Boolean(data);
+    },
+
     async findChargeByIdempotencyKey(merchantId, idempotencyKey) {
       const { data, error } = await client
         .from('charges')
-        .select('*')
+        .select(CHARGE_COLUMNS)
         .eq('merchant_id', merchantId)
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
@@ -268,7 +295,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
           request_hash: input.requestHash,
           expires_at: input.expiresAt,
         })
-        .select('*')
+        .select(CHARGE_COLUMNS)
         .single();
 
       if (error) {
@@ -282,7 +309,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
     async getChargeById(chargeId) {
       const { data, error } = await client
         .from('charges')
-        .select('*')
+        .select(CHARGE_COLUMNS)
         .eq('id', chargeId)
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -292,7 +319,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
     async findChargeByPeyReference(peyReference) {
       const { data, error } = await client
         .from('charges')
-        .select('*')
+        .select(CHARGE_COLUMNS)
         .eq('pey_reference', peyReference)
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -308,7 +335,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         .eq('id', chargeId)
         .in('status', ['AWAITING_PAYMENT', 'CREATING', 'EXPIRED', 'CANCELLED'])
         .or(`last_checked_at.is.null,last_checked_at.lt.${thresholdIso}`)
-        .select('*')
+        .select(CHARGE_COLUMNS)
         .maybeSingle();
 
       if (error) throw new Error(error.message);
@@ -329,25 +356,18 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
       return data as ChargeRow;
     },
 
-    async insertWebhookEvent(input) {
-      const { data, error } = await client
-        .from('webhook_events')
-        .insert({
-          webhook_id: input.webhookId,
-          type: input.type,
-          payload: input.payload,
-        })
-        .select('id')
-        .single();
-
-      if (error) {
-        if (error.code === '23505') {
-          return { inserted: false, eventId: null };
-        }
-        throw new Error(error.message);
-      }
-
-      return { inserted: true, eventId: (data as { id: string }).id };
+    async claimWebhookEvent(input) {
+      const { data, error } = await client.rpc('claim_webhook_event', {
+        p_webhook_id: input.webhookId,
+        p_type: input.type,
+        p_payload: input.payload,
+      });
+      if (error) throw new Error(error.message);
+      const res = data as { claimed?: boolean; event_id?: string | null } | null;
+      return {
+        claimed: Boolean(res?.claimed),
+        eventId: res?.event_id ?? null,
+      };
     },
 
     async markWebhookProcessed(webhookId, errorMessage = null) {
@@ -356,19 +376,33 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         .update({
           processed_at: errorMessage ? null : new Date().toISOString(),
           error: errorMessage,
+          locked_until: null,
         })
         .eq('webhook_id', webhookId);
 
       if (error) throw new Error(error.message);
     },
 
+    async acquireReconcileLease(name, ttlSeconds) {
+      const { data, error } = await client.rpc('acquire_reconcile_lease', {
+        p_name: name,
+        p_ttl_seconds: ttlSeconds,
+      });
+      if (error) throw new Error(error.message);
+      return Boolean(data);
+    },
+
+    async releaseReconcileLease(name) {
+      const { error } = await client.rpc('release_reconcile_lease', {
+        p_name: name,
+      });
+      if (error) throw new Error(error.message);
+    },
+
     async listChargesForReconciliation(limit) {
-      const { data, error } = await client
-        .from('charges')
-        .select('*')
-        .in('status', ['CREATING', 'AWAITING_PAYMENT'])
-        .order('created_at', { ascending: true })
-        .limit(limit);
+      const { data, error } = await client.rpc('list_charges_for_reconciliation', {
+        p_limit: limit,
+      });
       if (error) throw new Error(error.message);
       return (data as ChargeRow[]) ?? [];
     },
@@ -400,7 +434,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
     },
 
     async reserveShare(input) {
-      const { data, error } = await client.rpc('reserve_share', {
+      const { data, error } = await client.rpc('reserve_share_v2', {
         p_merchant_id: input.merchantId,
         p_bill_id: input.billId,
         p_participant_id: input.participantId ?? null,
@@ -412,7 +446,11 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         p_max_live_shares: input.maxLiveShares,
       });
       if (error) throw new Error(error.message);
-      return data as ChargeRow;
+      const result = data as { is_replay: boolean; charge: ChargeRow };
+      return {
+        isReplay: Boolean(result.is_replay),
+        charge: result.charge,
+      };
     },
 
     async cancelBill(merchantId, billId) {

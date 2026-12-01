@@ -63,3 +63,22 @@ export function timingSafeEqualStrings(a: string, b: string): boolean {
   }
   return diff === 0;
 }
+
+/**
+ * Comparación en tiempo constante sin filtrar longitud de secreto:
+ * compara los digests SHA-256 de longitud fija (32 bytes).
+ */
+export async function timingSafeEqualHashed(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [aDigest, bDigest] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ]);
+  const aBytes = new Uint8Array(aDigest);
+  const bBytes = new Uint8Array(bDigest);
+  let diff = 0;
+  for (let i = 0; i < aBytes.length; i += 1) {
+    diff |= aBytes[i] ^ bBytes[i];
+  }
+  return diff === 0;
+}

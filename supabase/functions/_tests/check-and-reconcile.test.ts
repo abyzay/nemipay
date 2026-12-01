@@ -1,4 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
+import { PeyHttpError } from '../_shared/pey.ts';
 import { FakePeyAdapter } from '../_shared/peyFake.ts';
 import type { ChargeRow } from '../_shared/supabaseAdmin.ts';
 import { createCheckChargeHandler } from '../check-charge/index.ts';
@@ -113,5 +114,108 @@ Deno.test(
     assertEquals(okRes.status, 200);
     assertEquals((await repo.getChargeById(paidCharge.id))?.status, 'CONFIRMED');
     assertEquals((await repo.getChargeById(expiredCharge.id))?.status, 'EXPIRED');
+  }
+);
+
+Deno.test(
+  'reconcile-charges valida monto en CREATING (fail-closed) y respeta lease de concurrencia',
+  async () => {
+    const repo = new InMemoryEdgeRepository();
+    const pey = new FakePeyAdapter();
+    const handler = createReconcileChargesHandler({
+      repo,
+      pey,
+      getCronSecret: () => 'super-cron-secret',
+    });
+
+    const creatingMismatch = seedAwaiting(repo, {
+      status: 'CREATING',
+      pey_reference: 'ref-creating-bad',
+      amount_cents: 5000,
+      created_at: new Date(Date.now() - 90_000).toISOString(),
+    });
+    pey.transactions.set('ref-creating-bad', {
+      status: 'PAID',
+      peyReference: 'ref-creating-bad',
+      transactionId: 'tx-mismatch',
+      amountCents: null,
+      paidAt: new Date().toISOString(),
+    });
+
+    repo.leaseHeld = true;
+    const skippedRes = await handler(
+      new Request('http://localhost/reconcile-charges', {
+        method: 'POST',
+        headers: { 'x-cron-secret': 'super-cron-secret' },
+      })
+    );
+    assertEquals(skippedRes.status, 200);
+    assertEquals((await skippedRes.json()).skipped, true);
+
+    repo.leaseHeld = false;
+    const runRes = await handler(
+      new Request('http://localhost/reconcile-charges', {
+        method: 'POST',
+        headers: { 'x-cron-secret': 'super-cron-secret' },
+      })
+    );
+    assertEquals(runRes.status, 200);
+    const updated = await repo.getChargeById(creatingMismatch.id);
+    assertEquals(updated?.status, 'UNDER_REVIEW');
+    assertEquals(updated?.failure_reason, 'AMOUNT_MISMATCH');
+  }
+);
+
+Deno.test(
+  'check-charge marca UNDER_REVIEW ante discrepancia en EXPIRED y devuelve 502 controlado si Pey falla',
+  async () => {
+    const repo = new InMemoryEdgeRepository();
+    const pey = new FakePeyAdapter();
+
+    const expiredPaidBad = seedAwaiting(repo, {
+      status: 'EXPIRED',
+      pey_reference: 'ref-exp-mismatch',
+      amount_cents: 5000,
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    pey.transactions.set('ref-exp-mismatch', {
+      status: 'PAID',
+      peyReference: 'ref-exp-mismatch',
+      transactionId: 'tx-exp-bad',
+      amountCents: 4000,
+      paidAt: new Date().toISOString(),
+    });
+
+    const handler = createCheckChargeHandler({
+      authenticate: async () => ({ userId: MERCHANT_A, email: 'a@nemipay.test' }),
+      repo,
+      pey,
+      minCheckIntervalSeconds: 0,
+    });
+
+    const resMismatch = await handler(
+      new Request('http://localhost/check-charge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chargeId: expiredPaidBad.id }),
+      })
+    );
+    assertEquals(resMismatch.status, 200);
+    assertEquals((await resMismatch.json()).status, 'UNDER_REVIEW');
+
+    const awaitingCharge = seedAwaiting(repo, { pey_reference: 'ref-fail-pey' });
+    pey.getTransaction = async () => {
+      throw new PeyHttpError(503, 'Upstream down');
+    };
+
+    const resFail = await handler(
+      new Request('http://localhost/check-charge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chargeId: awaitingCharge.id }),
+      })
+    );
+    assertEquals(resFail.status, 502);
+    assertEquals((await resFail.json()).code, 'PEY_UNAVAILABLE');
   }
 );

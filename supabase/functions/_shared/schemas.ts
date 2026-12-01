@@ -48,8 +48,10 @@ export const createChargeItemSchema = z.object({
   quantity: z.number().int().min(1).max(99),
 });
 
+export const MAX_SAFE_PG_INT_CENTS = 2_147_483_647;
+
 export const createChargeFreeAmountSchema = z.object({
-  amountCents: z.number().int().min(100),
+  amountCents: z.number().int().min(100).max(MAX_SAFE_PG_INT_CENTS),
   concept: z.string().trim().min(1).max(60).optional(),
   items: z.undefined().optional(),
 });
@@ -75,7 +77,7 @@ export const billIdBodySchema = z.object({
 
 export const splitCustomShareSchema = z.object({
   label: z.string().trim().max(20).optional(),
-  amountCents: z.number().int().min(100),
+  amountCents: z.number().int().min(100).max(MAX_SAFE_PG_INT_CENTS),
 });
 
 export const splitConfigSchema = z.discriminatedUnion('mode', [
@@ -95,7 +97,7 @@ export const splitConfigSchema = z.discriminatedUnion('mode', [
 export const createBillBodySchema = z.union([
   createChargeFreeAmountSchema
     .extend({
-      amountCents: z.number().int().min(200),
+      amountCents: z.number().int().min(200).max(MAX_SAFE_PG_INT_CENTS),
       split: splitConfigSchema,
     })
     .strict(),
@@ -110,7 +112,7 @@ export const createShareChargeBodySchema = z
   .object({
     billId: z.string().uuid(),
     participantId: z.string().uuid().optional(),
-    amountCents: z.number().int().min(100).optional(),
+    amountCents: z.number().int().min(100).max(MAX_SAFE_PG_INT_CENTS).optional(),
     label: z.string().trim().max(20).optional(),
   })
   .strict();

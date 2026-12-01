@@ -1,5 +1,14 @@
-import React from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  AppState,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -75,11 +84,39 @@ export function DashboardScreen() {
     enabled,
   });
 
+  const [isForegroundActive, setIsForegroundActive] = useState(
+    () =>
+      (AppState.currentState === undefined || AppState.currentState === 'active') &&
+      (Platform.OS !== 'web' ||
+        typeof document === 'undefined' ||
+        document.visibilityState === 'visible')
+  );
+
+  useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      setIsForegroundActive(nextState === 'active');
+    });
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined') {
+        setIsForegroundActive(document.visibilityState === 'visible');
+      }
+    };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    return () => {
+      appStateSub.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, []);
+
   const openBillsQuery = useQuery({
     queryKey: billKeys.open(),
     queryFn: fetchOpenBills,
     enabled,
-    refetchInterval: 30_000,
+    refetchInterval: isForegroundActive ? 30_000 : false,
   });
 
   const greetingName = getGreetingName(merchantQuery.data?.name, authenticatedUser?.displayName);

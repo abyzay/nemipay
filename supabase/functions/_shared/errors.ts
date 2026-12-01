@@ -1,7 +1,7 @@
 import { buildCorsHeaders } from './cors.ts';
 
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|token|access_?token|refresh_?token|password|secret|pin|api_?key|webhook-signature|x-cron-secret|cookie|set-cookie)$/i;
+  /^(authorization|token|access_?token|refresh_?token|password|secret|pin|api_?key|webhook-signature|x-cron-secret|cookie|set-cookie|clabe|qr_?payload|qrPayload|pey_?(reference|transaction_?id)|peyReference|peyTransactionId|idempotency_?key)$/i;
 
 function sanitizeLogValue(value: unknown, depth = 0): unknown {
   if (depth > 4 || value === null || value === undefined) {
@@ -62,4 +62,25 @@ export function errorResponse(
     message,
     ...(details !== undefined ? { details } : {}),
   });
+}
+
+export function withEdgeErrorHandling(
+  handlerName: string,
+  handler: (req: Request) => Promise<Response>
+): (req: Request) => Promise<Response> {
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await handler(req);
+    } catch (error) {
+      logStructured('error', `${handlerName}.unhandled_error`, {
+        error: error instanceof Error ? error.message : 'INTERNAL_ERROR',
+      });
+      return errorResponse(
+        req,
+        500,
+        'INTERNAL_ERROR',
+        'Ocurrió un error interno al procesar la solicitud.'
+      );
+    }
+  };
 }

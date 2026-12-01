@@ -406,6 +406,48 @@ export interface Database {
         };
         Returns: Json;
       };
+      get_open_bills_summary: {
+        Args: {
+          p_limit?: number;
+        };
+        Returns: {
+          id: string;
+          concept: string;
+          items: Json | null;
+          total_cents: number;
+          split_mode: SplitMode;
+          status: BillStatus;
+          collected_cents: number;
+          overpaid_cents: number;
+          expires_at: string;
+          closed_at: string | null;
+          created_at: string;
+          participants_count: number;
+          paid_participants_count: number;
+        }[];
+      };
+      sales_report: {
+        Args: {
+          p_range: string;
+        };
+        Returns: Json;
+      };
+      update_pos_category: {
+        Args: {
+          p_category_id: string;
+          p_name: string;
+          p_description?: string | null;
+          p_image_url?: string | null;
+          p_update_image?: boolean;
+        };
+        Returns: Database['public']['Tables']['categories']['Row'];
+      };
+      archive_pos_category: {
+        Args: {
+          p_category_id: string;
+        };
+        Returns: undefined;
+      };
     };
     Enums: {
       charge_status: ChargeStatus;

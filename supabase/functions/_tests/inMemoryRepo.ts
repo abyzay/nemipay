@@ -6,6 +6,7 @@ import type {
   CreateBillRpcResult,
   EdgeRepository,
   ProductRow,
+  ReserveShareRpcResult,
   SplitMode,
   WebhookEventRow,
 } from '../_shared/supabaseAdmin.ts';
@@ -14,10 +15,10 @@ const ALLOWED_TRANSITIONS: Record<ChargeStatus, ChargeStatus[]> = {
   CREATING: [],
   AWAITING_PAYMENT: ['CREATING'],
   FAILED: ['CREATING'],
-  CONFIRMED: ['AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'],
+  CONFIRMED: ['CREATING', 'AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'],
   EXPIRED: ['AWAITING_PAYMENT'],
   CANCELLED: ['AWAITING_PAYMENT'],
-  UNDER_REVIEW: ['AWAITING_PAYMENT'],
+  UNDER_REVIEW: ['CREATING', 'AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'],
 };
 
 export class InMemoryEdgeRepository implements EdgeRepository {
@@ -25,7 +26,9 @@ export class InMemoryEdgeRepository implements EdgeRepository {
   readonly charges = new Map<string, ChargeRow>();
   readonly bills = new Map<string, BillRow>();
   readonly billParticipants = new Map<string, BillParticipantRow>();
-  readonly webhookEvents = new Map<string, WebhookEventRow>();
+  readonly webhookEvents = new Map<string, WebhookEventRow & { locked_until?: string | null }>();
+  readonly rateLimits = new Map<string, { windowStartMs: number; hitCount: number }>();
+  public leaseHeld = false;
   public transitionCallsToConfirmed = 0;
 
   async countRecentCharges(merchantId: string, sinceIso: string): Promise<number> {
@@ -37,6 +40,23 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       }
     }
     return count;
+  }
+
+  async consumeRateLimit(
+    merchantId: string,
+    action: string,
+    limit: number,
+    windowSeconds: number
+  ): Promise<boolean> {
+    const key = `${merchantId}:${action}`;
+    const nowMs = Date.now();
+    const existing = this.rateLimits.get(key);
+    if (!existing || nowMs - existing.windowStartMs >= windowSeconds * 1000) {
+      this.rateLimits.set(key, { windowStartMs: nowMs, hitCount: 1 });
+      return 1 <= limit;
+    }
+    existing.hitCount += 1;
+    return existing.hitCount <= limit;
   }
 
   async findChargeByIdempotencyKey(
@@ -206,25 +226,39 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     bill.updated_at = new Date().toISOString();
   }
 
-  async insertWebhookEvent(input: {
+  async claimWebhookEvent(input: {
     webhookId: string;
     type: string | null;
     payload: unknown;
-  }): Promise<{ inserted: boolean; eventId: string | null }> {
-    if (this.webhookEvents.has(input.webhookId)) {
-      return { inserted: false, eventId: null };
+  }): Promise<{ claimed: boolean; eventId: string | null }> {
+    const existing = this.webhookEvents.get(input.webhookId);
+    const nowMs = Date.now();
+    if (existing) {
+      const lockExpired =
+        !existing.locked_until || new Date(existing.locked_until).getTime() <= nowMs;
+      if (existing.processed_at !== null || !lockExpired) {
+        return { claimed: false, eventId: null };
+      }
+      existing.type = input.type;
+      existing.payload = input.payload;
+      existing.received_at = new Date(nowMs).toISOString();
+      existing.error = null;
+      existing.locked_until = new Date(nowMs + 30_000).toISOString();
+      return { claimed: true, eventId: existing.id };
     }
+
     const id = crypto.randomUUID();
     this.webhookEvents.set(input.webhookId, {
       id,
       webhook_id: input.webhookId,
       type: input.type,
       payload: input.payload,
-      received_at: new Date().toISOString(),
+      received_at: new Date(nowMs).toISOString(),
       processed_at: null,
       error: null,
+      locked_until: new Date(nowMs + 30_000).toISOString(),
     });
-    return { inserted: true, eventId: id };
+    return { claimed: true, eventId: id };
   }
 
   async markWebhookProcessed(webhookId: string, error?: string | null): Promise<void> {
@@ -232,11 +266,35 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     if (!ev) return;
     ev.processed_at = error ? null : new Date().toISOString();
     ev.error = error ?? null;
+    ev.locked_until = null;
+  }
+
+  async acquireReconcileLease(): Promise<boolean> {
+    if (this.leaseHeld) return false;
+    this.leaseHeld = true;
+    return true;
+  }
+
+  async releaseReconcileLease(): Promise<void> {
+    this.leaseHeld = false;
   }
 
   async listChargesForReconciliation(limit: number): Promise<ChargeRow[]> {
+    const nowMs = Date.now();
     return Array.from(this.charges.values())
-      .filter((c) => c.status === 'CREATING' || c.status === 'AWAITING_PAYMENT')
+      .filter((c) => {
+        if (c.status === 'CREATING') {
+          return nowMs - new Date(c.created_at).getTime() >= 60_000;
+        }
+        if (c.status === 'AWAITING_PAYMENT') {
+          const pastGrace = new Date(c.expires_at).getTime() <= nowMs - 30_000;
+          const stale =
+            !c.last_checked_at || nowMs - new Date(c.last_checked_at).getTime() >= 20_000;
+          return pastGrace || stale;
+        }
+        return false;
+      })
+      .sort((a, b) => new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime())
       .slice(0, limit)
       .map((c) => ({ ...c }));
   }
@@ -349,7 +407,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     requestHash: string;
     ttlSeconds: number;
     maxLiveShares: number;
-  }): Promise<ChargeRow> {
+  }): Promise<ReserveShareRpcResult> {
     const bill = this.bills.get(input.billId);
     if (!bill || bill.merchant_id !== input.merchantId) {
       throw new Error('BILL_NOT_FOUND');
@@ -360,7 +418,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       if (existing.bill_id !== input.billId || existing.request_hash !== input.requestHash) {
         throw new Error('IDEMPOTENCY_CONFLICT');
       }
-      return { ...existing };
+      return { isReplay: true, charge: { ...existing } };
     }
 
     if (
@@ -378,6 +436,15 @@ export class InMemoryEdgeRepository implements EdgeRepository {
         new Date(c.expires_at).getTime() <= nowMs
       ) {
         c.status = 'EXPIRED';
+      }
+      if (
+        c.bill_id === input.billId &&
+        c.status === 'CREATING' &&
+        !c.pey_reference &&
+        nowMs - new Date(c.created_at).getTime() >= 60_000
+      ) {
+        c.status = 'FAILED';
+        c.failure_reason = c.failure_reason ?? 'CREATION_TIMEOUT';
       }
     }
 
@@ -423,8 +490,9 @@ export class InMemoryEdgeRepository implements EdgeRepository {
         if (c.bill_id !== input.billId) continue;
         if (c.status === 'CONFIRMED') confirmed += c.amount_cents;
         if (
-          (c.status === 'CREATING' || c.status === 'AWAITING_PAYMENT') &&
-          new Date(c.expires_at).getTime() > nowMs
+          ((c.status === 'CREATING' || c.status === 'AWAITING_PAYMENT') &&
+            new Date(c.expires_at).getTime() > nowMs) ||
+          c.status === 'UNDER_REVIEW'
         ) {
           reserved += c.amount_cents;
         }
@@ -438,6 +506,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
         .filter((p) => p.bill_id === input.billId)
         .map((p) => p.position);
       const nextPos = (existingPositions.length ? Math.max(...existingPositions) : 0) + 1;
+      if (nextPos > 20) throw new Error('TOO_MANY_PARTICIPANTS');
       const cleanLabel = (input.label ?? '').trim() || `Aportación ${nextPos}`;
       if (cleanLabel.length > 20) throw new Error('INVALID_PARTICIPANT_LABEL');
 
@@ -480,7 +549,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       updated_at: nowIso,
     };
     this.charges.set(charge.id, charge);
-    return { ...charge };
+    return { isReplay: false, charge: { ...charge } };
   }
 
   async cancelBill(merchantId: string, billId: string): Promise<BillRow> {

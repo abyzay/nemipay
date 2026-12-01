@@ -15,7 +15,7 @@ export function buildCorsHeaders(req: Request): HeadersInit {
 
   const headers: Record<string, string> = {
     'Access-Control-Allow-Headers':
-      'authorization, x-client-info, apikey, content-type, idempotency-key, x-cron-secret',
+      'authorization, x-client-info, apikey, content-type, idempotency-key',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   };

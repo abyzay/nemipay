@@ -5,6 +5,27 @@ import type { Database } from '@/types/database';
 import type { Charge, ChargeItemSnapshot, CreateChargeInput, DailySummary } from '../types';
 
 type DbChargeRow = Database['public']['Tables']['charges']['Row'];
+type DbChargeProjection = Pick<
+  DbChargeRow,
+  | 'id'
+  | 'status'
+  | 'amount_cents'
+  | 'currency'
+  | 'concept'
+  | 'items'
+  | 'qr_payload'
+  | 'pey_reference'
+  | 'pey_transaction_id'
+  | 'expires_at'
+  | 'paid_at'
+  | 'paid_after_expiry'
+  | 'failure_reason'
+  | 'bill_id'
+  | 'created_at'
+>;
+
+const CHARGE_CLIENT_SELECT =
+  'id, status, amount_cents, currency, concept, items, qr_payload, pey_reference, pey_transaction_id, expires_at, paid_at, paid_after_expiry, failure_reason, bill_id, created_at';
 
 const chargeItemSnapshotSchema = z.object({
   productId: z.string(),
@@ -39,7 +60,7 @@ const chargeDtoSchema = z.object({
   createdAt: z.string(),
 });
 
-export function mapDbChargeRowToCharge(row: DbChargeRow): Charge {
+export function mapDbChargeRowToCharge(row: DbChargeProjection): Charge {
   const parsedItems = Array.isArray(row.items)
     ? (row.items
         .map((entry) => chargeItemSnapshotSchema.safeParse(entry))
@@ -93,7 +114,11 @@ export async function cancelCharge(chargeId: string): Promise<Charge> {
 }
 
 export async function fetchChargeById(chargeId: string): Promise<Charge> {
-  const { data, error } = await supabase.from('charges').select('*').eq('id', chargeId).single();
+  const { data, error } = await supabase
+    .from('charges')
+    .select(CHARGE_CLIENT_SELECT)
+    .eq('id', chargeId)
+    .single();
 
   if (error || !data) {
     throw new Error(error?.message ?? 'No se encontró el cobro.');

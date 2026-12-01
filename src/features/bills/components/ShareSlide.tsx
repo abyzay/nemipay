@@ -472,7 +472,7 @@ export interface FreeContributionSlideProps {
   availableCents: number;
   isSubmitting: boolean;
   errorMessage?: string | null;
-  onSubmit: (amountCents: number, label: string) => void;
+  onSubmit: (amountCents: number, label: string) => boolean | void | Promise<boolean | void>;
 }
 
 export function FreeContributionSlide({
@@ -485,6 +485,7 @@ export function FreeContributionSlide({
   const { tokens } = useAppTheme();
   const [label, setLabel] = useState('');
   const [amountText, setAmountText] = useState('');
+  const submittingRef = React.useRef(false);
 
   const amountCents = parseAmountInputToCents(amountText, availableCents);
   const canCreate =
@@ -493,11 +494,18 @@ export function FreeContributionSlide({
     amountCents >= MIN_SHARE_CENTS &&
     amountCents <= availableCents;
 
-  const handleSubmit = () => {
-    if (!canCreate) return;
-    onSubmit(amountCents, label.trim());
-    setLabel('');
-    setAmountText('');
+  const handleSubmit = async () => {
+    if (!canCreate || submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      const result = await onSubmit(amountCents, label.trim());
+      if (result !== false) {
+        setLabel('');
+        setAmountText('');
+      }
+    } finally {
+      submittingRef.current = false;
+    }
   };
 
   return (
