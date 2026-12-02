@@ -1,5 +1,8 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
-import { requestPeyQrForCharge } from '../_shared/chargeFlow.ts';
+import {
+  requestPeyQrForCharge,
+  resolveMerchantBankAccountForCharge,
+} from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
 import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
 import { sha256Hex } from '../_shared/money.ts';
@@ -75,12 +78,14 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
     }
 
     const rateLimitPerMinute = deps.getRateLimitPerMinute?.() ?? 40;
-    const allowedByRate = await deps.repo.consumeRateLimit(
-      user.userId,
-      'create_share_charge',
-      rateLimitPerMinute,
-      60
-    );
+    const [allowedByRate, bankResolved] = await Promise.all([
+      deps.repo.consumeRateLimit(user.userId, 'create_share_charge', rateLimitPerMinute, 60),
+      resolveMerchantBankAccountForCharge({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+      }),
+    ]);
     if (!allowedByRate) {
       return errorResponse(
         req,
@@ -88,6 +93,9 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
         'RATE_LIMITED',
         'Demasiadas solicitudes de QR en el último minuto. Espera unos segundos.'
       );
+    }
+    if (!bankResolved.ok) {
+      return bankResolved.response;
     }
 
     const payload = bodyParsed.data;
@@ -197,6 +205,7 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
       pey: deps.pey,
       charge: reserved.charge,
       merchantId: user.userId,
+      bankAccountId: bankResolved.bankAccountId,
     });
     if (!qrFlow.ok) {
       return qrFlow.response;

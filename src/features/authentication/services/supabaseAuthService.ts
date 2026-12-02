@@ -48,6 +48,10 @@ export async function signInWithEmailPassword(
   });
 
   if (error || !data.user || !data.session) {
+    const lower = error?.message.toLowerCase() ?? '';
+    if (lower.includes('email not confirmed')) {
+      throw new Error('Confirma tu correo electrónico antes de iniciar sesión.');
+    }
     throw new Error('Correo o contraseña incorrectos.');
   }
 
@@ -55,6 +59,64 @@ export async function signInWithEmailPassword(
     user: mapSupabaseUser(data.user),
     session: data.session,
   };
+}
+
+export interface SignUpWithEmailInput {
+  fullName: string;
+  phone: string;
+  email: string;
+  password: string;
+}
+
+export interface SignUpWithEmailResult {
+  requiresEmailConfirmation: boolean;
+  email: string;
+  session: Session | null;
+}
+
+export async function signUpWithEmailPassword(
+  input: SignUpWithEmailInput
+): Promise<SignUpWithEmailResult> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const trimmedName = input.fullName.trim();
+  const phoneDigits = input.phone.replace(/\D/g, '');
+
+  const { data, error } = await supabase.auth.signUp({
+    email: normalizedEmail,
+    password: input.password,
+    options: {
+      data: {
+        merchant_name: trimmedName,
+        owner_name: trimmedName,
+        full_name: trimmedName,
+        phone: phoneDigits,
+      },
+    },
+  });
+
+  if (error) {
+    const lower = error.message.toLowerCase();
+    if (lower.includes('already registered') || lower.includes('already exists')) {
+      throw new Error('Este correo ya está registrado. Intenta iniciar sesión.');
+    }
+    throw new Error(error.message || 'No pudimos crear tu cuenta. Intenta de nuevo.');
+  }
+
+  return {
+    requiresEmailConfirmation: !data.session,
+    email: normalizedEmail,
+    session: data.session ?? null,
+  };
+}
+
+export async function resendSignUpConfirmation(email: string): Promise<void> {
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+  });
+  if (error) {
+    throw new Error(error.message || 'No pudimos reenviar el correo de confirmación.');
+  }
 }
 
 export async function signOutSession(): Promise<void> {

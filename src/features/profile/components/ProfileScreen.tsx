@@ -20,8 +20,16 @@ import { fetchMerchantProfile, updateMerchantProfile } from '@/features/authenti
 import type { MerchantProfilePatch } from '@/features/authentication/types';
 import { paymentKeys } from '@/features/payments/queries/keys';
 import { startShiftAnnouncement, stopShiftKeepAwake } from '@/features/payments/services/announce';
+import {
+  fetchBankAccount,
+  registerBankAccount,
+  syncBankAccountStatus,
+  type BankAccountRecord,
+  type RegisterBankAccountInput,
+} from '@/features/profile/services/bankAccountService';
 import { useAppTheme } from '@/hooks';
 import { useUiStore } from '@/stores';
+import type { BankAccountEntityType } from '@/types/database';
 
 export interface ProfileScreenProps {
   onBackPress?: () => void;
@@ -49,6 +57,27 @@ function getInitials(name: string): string {
 function maskClabe(clabe: string): string {
   if (clabe.length < 4) return clabe;
   return `•••• ${clabe.slice(-4)}`;
+}
+
+const RFC_REGEX = /^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/;
+
+function getPaymentMenuHint(
+  bankAccount: BankAccountRecord | null | undefined,
+  legacyClabe: string | null
+): string {
+  if (bankAccount) {
+    if (bankAccount.codiStatus === 'ACTIVE') {
+      return `Activa · ${maskClabe(bankAccount.clabe)}`;
+    }
+    if (bankAccount.codiStatus === 'ERROR') {
+      return 'Requiere atención';
+    }
+    return 'En verificación';
+  }
+  if (legacyClabe) {
+    return 'Registrar en CoDi';
+  }
+  return 'Agregar CLABE';
 }
 
 interface ProfileMenuRowProps {
@@ -145,6 +174,12 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     enabled: Boolean(userId),
   });
 
+  const bankAccountQuery = useQuery({
+    queryKey: paymentKeys.bankAccount(userId),
+    queryFn: () => fetchBankAccount(userId),
+    enabled: Boolean(userId),
+  });
+
   const updateProfileMutation = useMutation({
     retry: false,
     mutationFn: (patch: MerchantProfilePatch) => {
@@ -164,8 +199,28 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     },
   });
 
+  const registerBankAccountMutation = useMutation({
+    retry: false,
+    mutationFn: (input: RegisterBankAccountInput) => registerBankAccount(input),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(paymentKeys.bankAccount(userId), saved);
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.merchant(userId) });
+    },
+  });
+
+  const syncBankAccountMutation = useMutation({
+    retry: false,
+    mutationFn: () => syncBankAccountStatus(),
+    onSuccess: (updated) => {
+      if (updated) {
+        queryClient.setQueryData(paymentKeys.bankAccount(userId), updated);
+      }
+    },
+  });
+
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const [sheetInfo, setSheetInfo] = useState<string | null>(null);
 
   // Campos de "Mis datos"
   const [businessNameInput, setBusinessNameInput] = useState('');
@@ -173,24 +228,30 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
   const [phoneInput, setPhoneInput] = useState('');
 
   // Campos de "Métodos de pago (CLABE)"
+  const [legalNameInput, setLegalNameInput] = useState('');
+  const [entityTypeInput, setEntityTypeInput] = useState<BankAccountEntityType>('PERSON');
   const [clabeInput, setClabeInput] = useState('');
+  const [taxIdInput, setTaxIdInput] = useState('');
   const [bankNameInput, setBankNameInput] = useState('');
 
   const merchant = merchantQuery.data;
+  const bankAccount = bankAccountQuery.data;
   const merchantName = merchant?.name ?? authenticatedUser?.displayName ?? 'Mi Negocio';
   const ownerName = merchant?.ownerName?.trim() || null;
   const phone = merchant?.phone?.trim() || null;
-  const clabe = merchant?.clabe?.trim() || null;
-  const bankName = merchant?.bankName?.trim() || null;
+  const clabe = bankAccount?.clabe ?? (merchant?.clabe?.trim() || null);
+  const bankName = bankAccount?.bankName ?? (merchant?.bankName?.trim() || null);
   const email = authenticatedUser?.email ?? '';
   const notificationsEnabled = merchant?.notificationsEnabled ?? true;
   const voiceAnnouncementsEnabled = merchant?.voiceAnnouncementsEnabled ?? true;
 
   const displayTitle = ownerName ?? merchantName;
   const displaySubtitle = phone ?? email;
+  const paymentMenuHint = getPaymentMenuHint(bankAccount, merchant?.clabe?.trim() || null);
 
   const openDataSheet = () => {
     setSheetError(null);
+    setSheetInfo(null);
     setBusinessNameInput(merchantName);
     setOwnerNameInput(ownerName ?? '');
     setPhoneInput(phone ?? '');
@@ -199,13 +260,18 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
 
   const openPaymentSheet = () => {
     setSheetError(null);
+    setSheetInfo(null);
+    setLegalNameInput(bankAccount?.legalName ?? ownerName ?? merchantName);
+    setEntityTypeInput(bankAccount?.entityType ?? 'PERSON');
     setClabeInput(clabe ?? '');
+    setTaxIdInput(bankAccount?.taxId ?? '');
     setBankNameInput(bankName ?? '');
     setActiveSheet('payment');
   };
 
   const openNotificationsSheet = () => {
     setSheetError(null);
+    setSheetInfo(null);
     setActiveSheet('notifications');
   };
 
@@ -245,10 +311,31 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     setClabeInput(text.replace(/\D/g, '').slice(0, 18));
   };
 
+  const handleTaxIdChange = (text: string) => {
+    setTaxIdInput(
+      text
+        .replace(/[^A-Za-z0-9Ññ&]/g, '')
+        .toUpperCase()
+        .slice(0, 13)
+    );
+  };
+
   const handleSaveClabe = async () => {
+    const trimmedLegalName = legalNameInput.trim();
+    if (trimmedLegalName.length < 3 || trimmedLegalName.length > 120) {
+      setSheetError('Ingresa el nombre legal del titular (3 a 120 caracteres).');
+      return;
+    }
+
     const digits = clabeInput.replace(/\D/g, '');
     if (digits.length !== 18) {
       setSheetError('La cuenta CLABE debe tener exactamente 18 dígitos.');
+      return;
+    }
+
+    const normalizedTaxId = taxIdInput.trim().toUpperCase();
+    if (normalizedTaxId.length > 0 && !RFC_REGEX.test(normalizedTaxId)) {
+      setSheetError('Ingresa un RFC válido de 12 o 13 caracteres (o déjalo vacío).');
       return;
     }
 
@@ -259,14 +346,48 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     }
 
     setSheetError(null);
+    setSheetInfo(null);
     try {
-      await updateProfileMutation.mutateAsync({
+      const saved = await registerBankAccountMutation.mutateAsync({
         clabe: digits,
-        bankName: trimmedBank || null,
+        legalName: trimmedLegalName,
+        entityType: entityTypeInput,
+        taxId: normalizedTaxId || undefined,
+        bankName: trimmedBank || undefined,
+        alias: merchantName,
       });
-      setActiveSheet(null);
+      if (saved.codiStatus === 'ACTIVE') {
+        setSheetInfo('Tu cuenta CLABE quedó activa para recibir pagos CoDi.');
+      } else {
+        setSheetInfo(
+          'Cuenta enviada a validación con Banxico. Te avisaremos en cuanto quede activa.'
+        );
+      }
     } catch (error) {
-      setSheetError(error instanceof Error ? error.message : 'No pudimos guardar tu cuenta CLABE.');
+      setSheetError(
+        error instanceof Error ? error.message : 'No pudimos registrar tu cuenta CLABE.'
+      );
+    }
+  };
+
+  const handleSyncBankAccount = async () => {
+    setSheetError(null);
+    setSheetInfo(null);
+    try {
+      const updated = await syncBankAccountMutation.mutateAsync();
+      if (updated?.codiStatus === 'ACTIVE') {
+        setSheetInfo('¡Tu cuenta ya está activa para cobrar con CoDi!');
+      } else if (updated?.codiStatus === 'ERROR') {
+        setSheetError(
+          updated.errorMessage ?? 'Pey reportó un error con tu cuenta. Revisa los datos.'
+        );
+      } else {
+        setSheetInfo('Tu cuenta sigue en validación con Banxico. Intenta más tarde.');
+      }
+    } catch (error) {
+      setSheetError(
+        error instanceof Error ? error.message : 'No pudimos consultar el estatus en Pey.'
+      );
     }
   };
 
@@ -403,7 +524,7 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
           <ProfileMenuRow
             icon="credit-card"
             label="Métodos de pago"
-            valueHint={clabe ? `CLABE ${maskClabe(clabe)}` : 'Agregar CLABE'}
+            valueHint={paymentMenuHint}
             testID="profile-menu-payment"
             onPress={openPaymentSheet}
           />
@@ -535,18 +656,132 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
       >
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <View style={{ gap: tokens.spacing.space4 }}>
-            <Text
-              style={[
-                styles.sheetHint,
-                {
-                  fontFamily: tokens.typography.families.regular,
+            {bankAccount ? (
+              <AppCard
+                variant="secondary"
+                padding="md"
+                style={{ gap: tokens.spacing.space2 }}
+                testID="profile-bank-status-card"
+              >
+                <View style={styles.switchRow}>
+                  <AppBadge
+                    label={
+                      bankAccount.codiStatus === 'ACTIVE'
+                        ? 'Cuenta activa en CoDi'
+                        : bankAccount.codiStatus === 'ERROR'
+                          ? 'Error en registro CoDi'
+                          : 'En verificación con Banxico'
+                    }
+                    variant={
+                      bankAccount.codiStatus === 'ACTIVE'
+                        ? 'success'
+                        : bankAccount.codiStatus === 'ERROR'
+                          ? 'error'
+                          : 'warning'
+                    }
+                    icon={
+                      bankAccount.codiStatus === 'ACTIVE'
+                        ? 'circle-check'
+                        : bankAccount.codiStatus === 'ERROR'
+                          ? 'circle-alert'
+                          : 'clock'
+                    }
+                    testID="profile-bank-status-badge"
+                  />
+                  <Text
+                    style={{
+                      fontFamily: tokens.typography.families.semiBold,
+                      fontSize: 13,
+                      color: tokens.colors.textSecondary,
+                    }}
+                  >
+                    {maskClabe(bankAccount.clabe)}
+                  </Text>
+                </View>
+
+                <Text
+                  style={[
+                    styles.helpItemText,
+                    {
+                      fontFamily: tokens.typography.families.regular,
+                      color: tokens.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {bankAccount.codiStatus === 'ACTIVE'
+                    ? 'Tus cobros CoDi se depositan directamente en esta cuenta.'
+                    : bankAccount.codiStatus === 'ERROR'
+                      ? (bankAccount.errorMessage ??
+                        'Revisa los datos de tu cuenta y vuelve a registrarla.')
+                      : 'Banxico valida las cuentas nuevas en hasta 5 días hábiles.'}
+                </Text>
+
+                {bankAccount.codiStatus !== 'ACTIVE' ? (
+                  <AppButton
+                    variant="outlined"
+                    size="md"
+                    leftIcon="refresh-cw"
+                    label={
+                      syncBankAccountMutation.isPending
+                        ? 'Verificando estatus…'
+                        : 'Verificar estatus'
+                    }
+                    loading={syncBankAccountMutation.isPending}
+                    disabled={syncBankAccountMutation.isPending}
+                    onPress={() => void handleSyncBankAccount()}
+                    testID="profile-bank-sync-button"
+                  />
+                ) : null}
+              </AppCard>
+            ) : (
+              <Text
+                style={[
+                  styles.sheetHint,
+                  {
+                    fontFamily: tokens.typography.families.regular,
+                    color: tokens.colors.textSecondary,
+                  },
+                ]}
+              >
+                Registra la cuenta CLABE de 18 dígitos donde recibirás tus depósitos CoDi.
+              </Text>
+            )}
+
+            <AppInput
+              label="Nombre legal del titular"
+              leftIcon="user-round"
+              value={legalNameInput}
+              onChangeText={setLegalNameInput}
+              maxLength={120}
+              placeholder="Ej. María López García o Tacos Nemi SA de CV"
+              testID="profile-legal-name-input"
+            />
+
+            <View style={{ gap: tokens.spacing.space2 }}>
+              <Text
+                style={{
+                  fontFamily: tokens.typography.families.semiBold,
+                  fontSize: 13,
                   color: tokens.colors.textSecondary,
-                },
-              ]}
-            >
-              Registra la cuenta CLABE interbancaria de 18 dígitos donde deseas recibir tus
-              depósitos.
-            </Text>
+                }}
+              >
+                Tipo de persona
+              </Text>
+              <View style={{ flexDirection: 'row', gap: tokens.spacing.space2 }}>
+                <AppChip
+                  label="Persona Física"
+                  selected={entityTypeInput === 'PERSON'}
+                  onPress={() => setEntityTypeInput('PERSON')}
+                  testID="profile-entity-person-chip"
+                />
+                <AppChip
+                  label="Empresa"
+                  selected={entityTypeInput === 'BUSINESS'}
+                  onPress={() => setEntityTypeInput('BUSINESS')}
+                  testID="profile-entity-business-chip"
+                />
+              </View>
+            </View>
 
             <AppInput
               label="Cuenta CLABE (18 dígitos)"
@@ -558,6 +793,18 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
               placeholder="000000000000000000"
               helperText={`${clabeInput.length}/18 dígitos`}
               testID="profile-clabe-input"
+            />
+
+            <AppInput
+              label="RFC (opcional)"
+              leftIcon="shield-check"
+              value={taxIdInput}
+              onChangeText={handleTaxIdChange}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={13}
+              placeholder="Ej. XAXX010101000"
+              testID="profile-tax-id-input"
             />
 
             <View style={{ gap: tokens.spacing.space2 }}>
@@ -588,6 +835,21 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
             </View>
           </View>
 
+          {sheetInfo ? (
+            <Text
+              testID="profile-sheet-info"
+              style={[
+                styles.sheetError,
+                {
+                  fontFamily: tokens.typography.families.medium,
+                  color: tokens.colors.success,
+                },
+              ]}
+            >
+              {sheetInfo}
+            </Text>
+          ) : null}
+
           {sheetError ? (
             <Text
               testID="profile-sheet-error"
@@ -606,9 +868,15 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
           <View style={{ marginTop: tokens.spacing.space5, paddingBottom: tokens.spacing.space2 }}>
             <AppButton
               variant="primary"
-              label={updateProfileMutation.isPending ? 'Guardando…' : 'Guardar cuenta CLABE'}
-              loading={updateProfileMutation.isPending}
-              disabled={updateProfileMutation.isPending}
+              label={
+                registerBankAccountMutation.isPending
+                  ? 'Registrando en CoDi…'
+                  : bankAccount
+                    ? 'Actualizar cuenta CLABE'
+                    : 'Registrar cuenta CLABE'
+              }
+              loading={registerBankAccountMutation.isPending}
+              disabled={registerBankAccountMutation.isPending}
               onPress={() => void handleSaveClabe()}
               testID="profile-clabe-save-button"
             />

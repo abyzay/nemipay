@@ -4,10 +4,14 @@ import { AppProviders } from '@/components/layout';
 import { createQueryClient } from '@/config/queryClient';
 import type { MerchantProfile } from '@/features/authentication/types';
 import { ProfileScreen } from '@/features/profile/components';
+import type { BankAccountRecord } from '@/features/profile/services/bankAccountService';
 import { useUiStore } from '@/stores';
 
 const mockFetchMerchantProfile = jest.fn();
 const mockUpdateMerchantProfile = jest.fn();
+const mockFetchBankAccount = jest.fn();
+const mockRegisterBankAccount = jest.fn();
+const mockSyncBankAccountStatus = jest.fn();
 
 jest.mock('@/features/authentication/services', () => {
   const actual = jest.requireActual('@/features/authentication/services');
@@ -15,6 +19,16 @@ jest.mock('@/features/authentication/services', () => {
     ...actual,
     fetchMerchantProfile: (...args: unknown[]) => mockFetchMerchantProfile(...args),
     updateMerchantProfile: (...args: unknown[]) => mockUpdateMerchantProfile(...args),
+  };
+});
+
+jest.mock('@/features/profile/services/bankAccountService', () => {
+  const actual = jest.requireActual('@/features/profile/services/bankAccountService');
+  return {
+    ...actual,
+    fetchBankAccount: (...args: unknown[]) => mockFetchBankAccount(...args),
+    registerBankAccount: (...args: unknown[]) => mockRegisterBankAccount(...args),
+    syncBankAccountStatus: (...args: unknown[]) => mockSyncBankAccountStatus(...args),
   };
 });
 
@@ -34,6 +48,7 @@ function renderWithProviders(ui: React.ReactElement) {
 
 describe('ProfileScreen (Mi perfil)', () => {
   let merchantState: MerchantProfile;
+  let bankAccountState: BankAccountRecord | null;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -58,6 +73,7 @@ describe('ProfileScreen (Mi perfil)', () => {
       voiceAnnouncementsEnabled: true,
       createdAt: '2026-11-25T00:00:00.000Z',
     };
+    bankAccountState = null;
 
     mockFetchMerchantProfile.mockImplementation(async () => ({ ...merchantState }));
     mockUpdateMerchantProfile.mockImplementation(async (_id, patch) => {
@@ -66,6 +82,34 @@ describe('ProfileScreen (Mi perfil)', () => {
         ...patch,
       };
       return { ...merchantState };
+    });
+    mockFetchBankAccount.mockImplementation(async () =>
+      bankAccountState ? { ...bankAccountState } : null
+    );
+    mockRegisterBankAccount.mockImplementation(async (input) => {
+      bankAccountState = {
+        peyBankAccountId: 'ba-test-1',
+        alias: input.alias ?? 'Tacos Nemi',
+        legalName: input.legalName,
+        clabe: input.clabe,
+        bankName: input.bankName ?? null,
+        entityType: input.entityType,
+        taxId: input.taxId ?? null,
+        codiStatus: 'PENDING',
+        errorMessage: null,
+        registeredAt: '2026-12-01T00:00:00.000Z',
+        activatedAt: null,
+      };
+      return { ...bankAccountState };
+    });
+    mockSyncBankAccountStatus.mockImplementation(async () => {
+      if (!bankAccountState) return null;
+      bankAccountState = {
+        ...bankAccountState,
+        codiStatus: 'ACTIVE',
+        activatedAt: '2026-12-01T00:05:00.000Z',
+      };
+      return { ...bankAccountState };
     });
   });
 
@@ -116,15 +160,32 @@ describe('ProfileScreen (Mi perfil)', () => {
     );
 
     await fireEvent.changeText(screen.getByTestId('profile-clabe-input'), '012180015544332211');
+    await fireEvent.press(screen.getByTestId('profile-entity-business-chip'));
+    await fireEvent.changeText(screen.getByTestId('profile-tax-id-input'), 'nem260101abc');
     await fireEvent.press(screen.getByTestId('profile-bank-chip-BBVA'));
     await fireEvent.press(screen.getByTestId('profile-clabe-save-button'));
 
     await waitFor(() => {
-      expect(mockUpdateMerchantProfile).toHaveBeenCalledWith('merchant-1', {
+      expect(mockRegisterBankAccount).toHaveBeenCalledWith({
         clabe: '012180015544332211',
+        legalName: 'María González',
+        entityType: 'BUSINESS',
+        taxId: 'NEM260101ABC',
         bankName: 'BBVA',
+        alias: 'Tacos Nemi',
       });
-      expect(screen.getByText('CLABE •••• 2211')).toBeOnTheScreen();
+      expect(screen.getByTestId('profile-bank-status-badge')).toHaveTextContent(
+        'En verificación con Banxico'
+      );
+    });
+
+    await fireEvent.press(screen.getByTestId('profile-bank-sync-button'));
+    await waitFor(() => {
+      expect(mockSyncBankAccountStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('profile-bank-status-badge')).toHaveTextContent(
+        'Cuenta activa en CoDi'
+      );
+      expect(screen.getByText('Activa · •••• 2211')).toBeOnTheScreen();
     });
   });
 

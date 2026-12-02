@@ -1,10 +1,15 @@
 import type {
+  BankAccountCodiStatus,
+  BankAccountEntityType,
+} from '../_shared/schemas.ts';
+import type {
   BillParticipantRow,
   BillRow,
   ChargeRow,
   ChargeStatus,
   CreateBillRpcResult,
   EdgeRepository,
+  MerchantBankAccountRow,
   ProductRow,
   ReserveShareRpcResult,
   SplitMode,
@@ -28,6 +33,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
   readonly billParticipants = new Map<string, BillParticipantRow>();
   readonly webhookEvents = new Map<string, WebhookEventRow & { locked_until?: string | null }>();
   readonly rateLimits = new Map<string, { windowStartMs: number; hitCount: number }>();
+  readonly bankAccounts = new Map<string, MerchantBankAccountRow>();
   public leaseHeld = false;
   public transitionCallsToConfirmed = 0;
 
@@ -598,5 +604,64 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       }
     }
     return count;
+  }
+
+  async getMerchantBankAccount(merchantId: string): Promise<MerchantBankAccountRow | null> {
+    const row = this.bankAccounts.get(merchantId);
+    return row ? { ...row } : null;
+  }
+
+  async upsertMerchantBankAccount(input: {
+    merchantId: string;
+    peyBankAccountId: string;
+    alias: string;
+    legalName: string;
+    clabe: string;
+    bankName: string | null;
+    entityType: BankAccountEntityType;
+    taxId: string | null;
+    codiStatus: BankAccountCodiStatus;
+    errorMessage?: string | null;
+  }): Promise<MerchantBankAccountRow> {
+    const nowIso = new Date().toISOString();
+    const row: MerchantBankAccountRow = {
+      merchant_id: input.merchantId,
+      pey_bank_account_id: input.peyBankAccountId,
+      alias: input.alias,
+      legal_name: input.legalName,
+      clabe: input.clabe,
+      bank_name: input.bankName,
+      entity_type: input.entityType,
+      tax_id: input.taxId,
+      codi_status: input.codiStatus,
+      error_message: input.errorMessage ?? null,
+      registered_at: nowIso,
+      activated_at: input.codiStatus === 'ACTIVE' ? nowIso : null,
+      updated_at: nowIso,
+    };
+    this.bankAccounts.set(input.merchantId, row);
+    return { ...row };
+  }
+
+  async updateBankAccountStatusByPeyId(input: {
+    peyBankAccountId: string;
+    codiStatus: BankAccountCodiStatus;
+    errorMessage?: string | null;
+  }): Promise<MerchantBankAccountRow | null> {
+    for (const [merchantId, row] of this.bankAccounts.entries()) {
+      if (row.pey_bank_account_id === input.peyBankAccountId) {
+        const nowIso = new Date().toISOString();
+        const updated: MerchantBankAccountRow = {
+          ...row,
+          codi_status: input.codiStatus,
+          error_message: input.errorMessage ?? null,
+          activated_at: input.codiStatus === 'ACTIVE' ? (row.activated_at ?? nowIso) : row.activated_at,
+          updated_at: nowIso,
+        };
+        this.bankAccounts.set(merchantId, updated);
+        return { ...updated };
+      }
+    }
+    return null;
   }
 }

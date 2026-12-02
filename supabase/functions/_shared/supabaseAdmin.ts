@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import type { BankAccountCodiStatus, BankAccountEntityType } from './schemas.ts';
 
 export type ChargeStatus =
   | 'CREATING'
@@ -100,6 +101,52 @@ export interface WebhookEventRow {
   received_at: string;
   processed_at: string | null;
   error: string | null;
+}
+
+export interface MerchantBankAccountRow {
+  merchant_id: string;
+  pey_bank_account_id: string;
+  alias: string;
+  legal_name: string;
+  clabe: string;
+  bank_name: string | null;
+  entity_type: BankAccountEntityType;
+  tax_id: string | null;
+  codi_status: BankAccountCodiStatus;
+  error_message: string | null;
+  registered_at: string;
+  activated_at: string | null;
+  updated_at: string;
+}
+
+export interface BankAccountDto {
+  peyBankAccountId: string;
+  alias: string;
+  legalName: string;
+  clabe: string;
+  bankName: string | null;
+  entityType: BankAccountEntityType;
+  taxId: string | null;
+  codiStatus: BankAccountCodiStatus;
+  errorMessage: string | null;
+  registeredAt: string;
+  activatedAt: string | null;
+}
+
+export function toBankAccountDto(row: MerchantBankAccountRow): BankAccountDto {
+  return {
+    peyBankAccountId: row.pey_bank_account_id,
+    alias: row.alias,
+    legalName: row.legal_name,
+    clabe: row.clabe,
+    bankName: row.bank_name,
+    entityType: row.entity_type,
+    taxId: row.tax_id,
+    codiStatus: row.codi_status,
+    errorMessage: row.error_message,
+    registeredAt: row.registered_at,
+    activatedAt: row.activated_at,
+  };
 }
 
 export interface ChargeDto {
@@ -234,6 +281,24 @@ export interface EdgeRepository {
   }): Promise<ReserveShareRpcResult>;
   cancelBill(merchantId: string, billId: string): Promise<BillRow>;
   expireStaleBills(): Promise<number>;
+  getMerchantBankAccount(merchantId: string): Promise<MerchantBankAccountRow | null>;
+  upsertMerchantBankAccount(input: {
+    merchantId: string;
+    peyBankAccountId: string;
+    alias: string;
+    legalName: string;
+    clabe: string;
+    bankName: string | null;
+    entityType: BankAccountEntityType;
+    taxId: string | null;
+    codiStatus: BankAccountCodiStatus;
+    errorMessage?: string | null;
+  }): Promise<MerchantBankAccountRow>;
+  updateBankAccountStatusByPeyId(input: {
+    peyBankAccountId: string;
+    codiStatus: BankAccountCodiStatus;
+    errorMessage?: string | null;
+  }): Promise<MerchantBankAccountRow | null>;
 }
 
 export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeRepository {
@@ -466,6 +531,79 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
       const { data, error } = await client.rpc('expire_stale_bills');
       if (error) throw new Error(error.message);
       return Number(data ?? 0);
+    },
+
+    async getMerchantBankAccount(merchantId) {
+      const { data, error } = await client
+        .from('merchant_bank_accounts')
+        .select(
+          'merchant_id, pey_bank_account_id, alias, legal_name, clabe, bank_name, entity_type, tax_id, codi_status, error_message, registered_at, activated_at, updated_at'
+        )
+        .eq('merchant_id', merchantId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as MerchantBankAccountRow | null) ?? null;
+    },
+
+    async upsertMerchantBankAccount(input) {
+      const nowIso = new Date().toISOString();
+      const { data, error } = await client
+        .from('merchant_bank_accounts')
+        .upsert(
+          {
+            merchant_id: input.merchantId,
+            pey_bank_account_id: input.peyBankAccountId,
+            alias: input.alias,
+            legal_name: input.legalName,
+            clabe: input.clabe,
+            bank_name: input.bankName,
+            entity_type: input.entityType,
+            tax_id: input.taxId,
+            codi_status: input.codiStatus,
+            error_message: input.errorMessage ?? null,
+            registered_at: nowIso,
+            activated_at: input.codiStatus === 'ACTIVE' ? nowIso : null,
+          },
+          { onConflict: 'merchant_id' }
+        )
+        .select(
+          'merchant_id, pey_bank_account_id, alias, legal_name, clabe, bank_name, entity_type, tax_id, codi_status, error_message, registered_at, activated_at, updated_at'
+        )
+        .single();
+      if (error) throw new Error(error.message);
+
+      // Mantener sincronizados clabe y bank_name en public.merchants para vistas de perfil
+      const { error: merchantError } = await client
+        .from('merchants')
+        .update({
+          clabe: input.clabe,
+          bank_name: input.bankName,
+        })
+        .eq('id', input.merchantId);
+      if (merchantError) throw new Error(merchantError.message);
+
+      return data as MerchantBankAccountRow;
+    },
+
+    async updateBankAccountStatusByPeyId(input) {
+      const patch: Record<string, unknown> = {
+        codi_status: input.codiStatus,
+        error_message: input.errorMessage ?? null,
+      };
+      if (input.codiStatus === 'ACTIVE') {
+        patch.activated_at = new Date().toISOString();
+      }
+
+      const { data, error } = await client
+        .from('merchant_bank_accounts')
+        .update(patch)
+        .eq('pey_bank_account_id', input.peyBankAccountId)
+        .select(
+          'merchant_id, pey_bank_account_id, alias, legal_name, clabe, bank_name, entity_type, tax_id, codi_status, error_message, registered_at, activated_at, updated_at'
+        )
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as MerchantBankAccountRow | null) ?? null;
     },
   };
 }

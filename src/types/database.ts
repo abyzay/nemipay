@@ -13,6 +13,10 @@ export type SplitMode = 'EQUAL' | 'CUSTOM' | 'FREE';
 
 export type BillStatus = 'OPEN' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED' | 'EXPIRED';
 
+export type BankAccountEntityType = 'PERSON' | 'BUSINESS';
+
+export type BankAccountCodiStatus = 'PENDING' | 'PROCESSING' | 'ACTIVE' | 'ERROR';
+
 export interface Database {
   public: {
     Tables: {
@@ -54,6 +58,62 @@ export interface Database {
           updated_at?: string;
         };
         Relationships: [];
+      };
+      merchant_bank_accounts: {
+        Row: {
+          merchant_id: string;
+          pey_bank_account_id: string;
+          alias: string;
+          legal_name: string;
+          clabe: string;
+          bank_name: string | null;
+          entity_type: BankAccountEntityType;
+          tax_id: string | null;
+          codi_status: BankAccountCodiStatus;
+          error_message: string | null;
+          registered_at: string;
+          activated_at: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          merchant_id: string;
+          pey_bank_account_id: string;
+          alias: string;
+          legal_name: string;
+          clabe: string;
+          bank_name?: string | null;
+          entity_type: BankAccountEntityType;
+          tax_id?: string | null;
+          codi_status?: BankAccountCodiStatus;
+          error_message?: string | null;
+          registered_at?: string;
+          activated_at?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          merchant_id?: string;
+          pey_bank_account_id?: string;
+          alias?: string;
+          legal_name?: string;
+          clabe?: string;
+          bank_name?: string | null;
+          entity_type?: BankAccountEntityType;
+          tax_id?: string | null;
+          codi_status?: BankAccountCodiStatus;
+          error_message?: string | null;
+          registered_at?: string;
+          activated_at?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'merchant_bank_accounts_merchant_id_fkey';
+            columns: ['merchant_id'];
+            isOneToOne: true;
+            referencedRelation: 'merchants';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       categories: {
         Row: {

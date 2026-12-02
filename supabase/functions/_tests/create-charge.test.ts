@@ -41,6 +41,23 @@ function setup() {
     active: true,
   });
 
+  const nowIso = new Date().toISOString();
+  repo.bankAccounts.set(MERCHANT_A, {
+    merchant_id: MERCHANT_A,
+    pey_bank_account_id: 'ba-merchant-a-active',
+    alias: 'Cuenta Principal',
+    legal_name: 'Comercio A SA',
+    clabe: '012180015544332211',
+    bank_name: 'BBVA',
+    entity_type: 'BUSINESS',
+    tax_id: null,
+    codi_status: 'ACTIVE',
+    error_message: null,
+    registered_at: nowIso,
+    activated_at: nowIso,
+    updated_at: nowIso,
+  });
+
   const pey = new FakePeyAdapter();
   const handler = createChargeHandler({
     authenticate: async (req) => {

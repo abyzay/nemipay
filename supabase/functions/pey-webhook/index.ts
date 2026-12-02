@@ -78,6 +78,35 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
     }
 
     try {
+      if (verified.type === 'bank.account.updated') {
+        if (!verified.bankAccountId || !verified.codiStatus) {
+          logStructured('warn', 'webhook.bank_account_missing_fields', {
+            webhookId: verified.webhookId,
+          });
+          await deps.repo.markWebhookProcessed(verified.webhookId, 'BANK_ACCOUNT_MISSING_FIELDS');
+          return jsonResponse(req, 200, { received: true, bankAccountUpdated: false });
+        }
+
+        const updatedAccount = await deps.repo.updateBankAccountStatusByPeyId({
+          peyBankAccountId: verified.bankAccountId,
+          codiStatus: verified.codiStatus,
+          errorMessage: verified.errorMessage,
+        });
+
+        logStructured('info', 'webhook.bank_account_updated', {
+          webhookId: verified.webhookId,
+          peyBankAccountId: verified.bankAccountId,
+          codiStatus: verified.codiStatus,
+          matched: Boolean(updatedAccount),
+        });
+
+        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        return jsonResponse(req, 200, {
+          received: true,
+          bankAccountUpdated: Boolean(updatedAccount),
+        });
+      }
+
       if (verified.type !== 'codi.qr.payment_received') {
         logStructured('info', 'webhook.ignored_event_type', {
           webhookId: verified.webhookId,

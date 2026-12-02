@@ -17,6 +17,7 @@ export interface RegisterScreenProps {
   onTermsPress?: () => void;
   onPrivacyPress?: () => void;
   registrationDisabled?: boolean;
+  isSubmitting?: boolean;
 }
 
 export function RegisterScreen({
@@ -26,6 +27,7 @@ export function RegisterScreen({
   onTermsPress,
   onPrivacyPress,
   registrationDisabled = false,
+  isSubmitting = false,
 }: RegisterScreenProps) {
   const { tokens } = useAppTheme();
 
@@ -255,9 +257,10 @@ export function RegisterScreen({
           >
             <AppButton
               variant="primary"
-              label="Crear cuenta"
-              disabled={registrationDisabled}
-              onPress={registrationDisabled ? () => {} : handleSubmit(onSubmit)}
+              label={isSubmitting ? 'Creando cuenta…' : 'Crear cuenta'}
+              loading={isSubmitting}
+              disabled={registrationDisabled || isSubmitting}
+              onPress={registrationDisabled || isSubmitting ? () => {} : handleSubmit(onSubmit)}
               testID="register-submit-button"
               style={{ borderRadius: tokens.radius.radiusFull }}
             />
@@ -265,7 +268,7 @@ export function RegisterScreen({
             <AuthSocialSection
               onGooglePress={onGooglePress}
               googleTestID="register-google-button"
-              disabled={registrationDisabled}
+              disabled={registrationDisabled || isSubmitting}
             />
 
             <View style={[styles.securityBadge, { gap: tokens.spacing.space2 }]}>

@@ -1,5 +1,9 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
-import { requestPeyQrForCharge, resolveOrderTotalAndConcept } from '../_shared/chargeFlow.ts';
+import {
+  requestPeyQrForCharge,
+  resolveMerchantBankAccountForCharge,
+  resolveOrderTotalAndConcept,
+} from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
 import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
 import { sha256Hex } from '../_shared/money.ts';
@@ -104,8 +108,13 @@ export function createChargeHandler(deps: CreateChargeDeps) {
       return jsonResponse(req, 200, toChargeDto(existing));
     }
 
-    const [allowedByRate, resolved] = await Promise.all([
+    const [allowedByRate, bankResolved, resolved] = await Promise.all([
       deps.repo.consumeRateLimit(user.userId, 'create_charge', rateLimitPerMinute, 60),
+      resolveMerchantBankAccountForCharge({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+      }),
       resolveOrderTotalAndConcept({
         req,
         repo: deps.repo,
@@ -126,6 +135,9 @@ export function createChargeHandler(deps: CreateChargeDeps) {
         'RATE_LIMITED',
         'Demasiados cobros en el último minuto. Espera unos segundos.'
       );
+    }
+    if (!bankResolved.ok) {
+      return bankResolved.response;
     }
     if (!resolved.ok) {
       return resolved.response;
@@ -167,6 +179,7 @@ export function createChargeHandler(deps: CreateChargeDeps) {
       pey: deps.pey,
       charge: createdCharge,
       merchantId: user.userId,
+      bankAccountId: bankResolved.bankAccountId,
     });
     if (!qrFlow.ok) {
       return qrFlow.response;

@@ -1,8 +1,12 @@
 import { centsToPesosNumber, pesosToCents, timingSafeEqualStrings } from './money.ts';
 import {
+  peyBankAccountResponseSchema,
   peyCreateQrResponseSchema,
+  peyRegisterBankAccountResponseSchema,
   peyTransactionItemSchema,
   peyWebhookPayloadSchema,
+  type BankAccountCodiStatus,
+  type BankAccountEntityType,
 } from './schemas.ts';
 
 export interface CreateQrChargeInput {
@@ -10,11 +14,31 @@ export interface CreateQrChargeInput {
   amountCents: number;
   concept: string;
   expiresAt: string;
+  bankAccountId?: string;
 }
 
 export interface CreateQrChargeResult {
   peyReference: string;
   qrPayload: string;
+}
+
+export interface RegisterBankAccountInput {
+  alias: string;
+  name: string;
+  clabe: string;
+  entity: BankAccountEntityType;
+  taxId?: string;
+}
+
+export interface RegisterBankAccountResult {
+  peyBankAccountId: string;
+  codiStatus: BankAccountCodiStatus;
+}
+
+export interface PeyBankAccountStatusResult {
+  peyBankAccountId: string;
+  codiStatus: BankAccountCodiStatus;
+  errorMessage: string | null;
 }
 
 export interface PeyTransactionStatusResult {
@@ -33,6 +57,9 @@ export interface VerifiedPeyWebhook {
   transactionId: string | null;
   amountCents: number | null;
   paidAt: string | null;
+  bankAccountId: string | null;
+  codiStatus: BankAccountCodiStatus | null;
+  errorMessage: string | null;
   rawPayload: Record<string, unknown>;
 }
 
@@ -59,6 +86,8 @@ export interface PeyAdapter {
   createQrCharge(input: CreateQrChargeInput): Promise<CreateQrChargeResult>;
   getTransaction(peyReference: string): Promise<PeyTransactionStatusResult>;
   verifyWebhook(rawBody: string, headers: Headers): Promise<VerifiedPeyWebhook>;
+  registerBankAccount(input: RegisterBankAccountInput): Promise<RegisterBankAccountResult>;
+  getBankAccount(bankAccountId: string): Promise<PeyBankAccountStatusResult>;
 }
 
 const WEBHOOK_TOLERANCE_SECONDS = 300;
@@ -178,7 +207,7 @@ export class RealPeyAdapter implements PeyAdapter {
     // y no documenta un tope de 1 solo QR activo simultáneo por cuenta, pero debe confirmarse en
     // pruebas reales con Pey cuántos QR CoDi simultáneos permanecen activos (usamos MAX_LIVE_SHARES=2
     // por defecto) y si CoDi Push requiere parámetros adicionales fuera del flujo QR.
-    const body = {
+    const body: Record<string, unknown> = {
       amount: centsToPesosNumber(input.amountCents),
       concept: input.concept,
       expiration: ttlSeconds,
@@ -186,6 +215,9 @@ export class RealPeyAdapter implements PeyAdapter {
         chargeId: input.chargeId,
       },
     };
+    if (input.bankAccountId) {
+      body.bankAccountId = input.bankAccountId;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12_000);
@@ -325,7 +357,101 @@ export class RealPeyAdapter implements PeyAdapter {
       transactionId: parsed.transactionId ?? null,
       amountCents,
       paidAt,
+      bankAccountId: parsed.bankAccountId ?? null,
+      codiStatus: parsed.codiStatus ?? null,
+      errorMessage: parsed.errorMessage ?? null,
       rawPayload: parsedJson,
     };
+  }
+
+  async registerBankAccount(input: RegisterBankAccountInput): Promise<RegisterBankAccountResult> {
+    if (!this.apiKey) {
+      throw new Error('Falta PEY_API_KEY.');
+    }
+
+    const body: Record<string, unknown> = {
+      alias: input.alias,
+      name: input.name,
+      clabe: input.clabe,
+      entity: input.entity,
+    };
+    if (input.taxId) {
+      body.taxId = input.taxId;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+
+    try {
+      const response = await fetch(`${this.baseUrl}/bank-account`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      const rawText = await response.text();
+      if (!response.ok) {
+        throw new PeyHttpError(
+          response.status,
+          `Pey respondió HTTP ${response.status} al registrar cuenta bancaria.`
+        );
+      }
+
+      const parsedJson = JSON.parse(rawText) as unknown;
+      const parsed = peyRegisterBankAccountResponseSchema.parse(parsedJson);
+
+      return {
+        peyBankAccountId: parsed.id,
+        codiStatus: parsed.codiStatus,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async getBankAccount(bankAccountId: string): Promise<PeyBankAccountStatusResult> {
+    if (!this.apiKey) {
+      throw new Error('Falta PEY_API_KEY.');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/bank-account/${encodeURIComponent(bankAccountId)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        }
+      );
+
+      if (!response.ok) {
+        throw new PeyHttpError(
+          response.status,
+          `Pey respondió HTTP ${response.status} al consultar cuenta bancaria.`
+        );
+      }
+
+      const parsedJson = (await response.json()) as unknown;
+      const parsed = peyBankAccountResponseSchema.parse(parsedJson);
+
+      return {
+        peyBankAccountId: parsed.id,
+        codiStatus: parsed.codiStatus,
+        errorMessage: parsed.errorMessage ?? null,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

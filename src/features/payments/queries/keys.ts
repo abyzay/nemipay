@@ -12,4 +12,5 @@ export const paymentKeys = {
   products: () => ['products'] as const,
   categories: () => ['categories'] as const,
   merchant: (userId: string) => ['merchant', userId] as const,
+  bankAccount: (userId: string) => ['bank-account', userId] as const,
 } as const;

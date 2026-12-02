@@ -141,12 +141,75 @@ export const peyTransactionItemSchema = z.object({
   datePaid: z.number().int().optional(),
 });
 
+export type SplitModeInput = 'EQUAL' | 'CUSTOM' | 'FREE';
+
+export const bankAccountEntitySchema = z.enum(['PERSON', 'BUSINESS']);
+export const bankAccountCodiStatusSchema = z.enum(['PENDING', 'PROCESSING', 'ACTIVE', 'ERROR']);
+
+export type BankAccountEntityType = z.infer<typeof bankAccountEntitySchema>;
+export type BankAccountCodiStatus = z.infer<typeof bankAccountCodiStatusSchema>;
+
+const optionalTrimmedString = (minLen: number, maxLen: number) =>
+  z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed.length === 0 ? undefined : trimmed;
+    },
+    z.string().min(minLen).max(maxLen).optional()
+  );
+
+const optionalTaxIdSchema = z.preprocess(
+  (val) => {
+    if (typeof val !== 'string') return val;
+    const normalized = val.trim().toUpperCase();
+    return normalized.length === 0 ? undefined : normalized;
+  },
+  z
+    .string()
+    .regex(/^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/, 'RFC inválido.')
+    .optional()
+);
+
+export const registerBankAccountBodySchema = z
+  .object({
+    clabe: z.string().regex(/^\d{18}$/, 'La CLABE debe tener exactamente 18 dígitos.'),
+    legalName: z
+      .string()
+      .trim()
+      .min(3, 'El nombre legal debe tener al menos 3 caracteres.')
+      .max(120, 'El nombre legal debe tener máximo 120 caracteres.'),
+    entityType: bankAccountEntitySchema,
+    taxId: optionalTaxIdSchema,
+    bankName: optionalTrimmedString(1, 40),
+    alias: optionalTrimmedString(1, 60),
+  })
+  .strict();
+
+export type RegisterBankAccountBodyInput = z.infer<typeof registerBankAccountBodySchema>;
+
+export const peyRegisterBankAccountResponseSchema = z.object({
+  id: z.string().min(1),
+  codiStatus: bankAccountCodiStatusSchema,
+});
+
+export const peyBankAccountResponseSchema = z.object({
+  id: z.string().min(1),
+  codiStatus: bankAccountCodiStatusSchema,
+  errorMessage: z.string().nullable().optional(),
+  clabe: z.string().optional(),
+  name: z.string().optional(),
+});
+
 export const peyWebhookPayloadSchema = z.object({
   type: z.string().min(1),
   amount: z.union([z.number(), z.string()]).optional(),
   codiQrId: z.string().min(1).optional(),
   transactionId: z.string().min(1).optional(),
   datePaid: z.number().int().optional(),
+  bankAccountId: z.string().min(1).optional(),
+  codiStatus: bankAccountCodiStatusSchema.optional(),
+  errorMessage: z.string().nullable().optional(),
   metadata: z
     .object({
       externalMetadata: z
