@@ -31,11 +31,25 @@ export interface AppEnvConfig {
 }
 
 /**
+ * Expo/Metro solo inyecta variables `EXPO_PUBLIC_*` en producción cuando se leen
+ * mediante acceso estático directo `process.env.EXPO_PUBLIC_*` (sin desestructurar ni alias).
+ */
+function getRuntimeExpoPublicEnv(): Record<string, string | undefined> {
+  return {
+    EXPO_PUBLIC_APP_ENV: process.env.EXPO_PUBLIC_APP_ENV,
+    EXPO_PUBLIC_SUPABASE_URL: process.env.EXPO_PUBLIC_SUPABASE_URL,
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+    EXPO_PUBLIC_API_TIMEOUT_MS: process.env.EXPO_PUBLIC_API_TIMEOUT_MS,
+    EXPO_PUBLIC_MAX_CHARGE_CENTS: process.env.EXPO_PUBLIC_MAX_CHARGE_CENTS,
+  };
+}
+
+/**
  * Lee y valida exclusivamente variables públicas (`EXPO_PUBLIC_*`).
  * NUNCA leer secretos privados del lado del cliente.
  */
 export function getEnvConfig(
-  rawEnv: Record<string, string | undefined> = process.env
+  rawEnv: Record<string, string | undefined> = getRuntimeExpoPublicEnv()
 ): AppEnvConfig {
   const parsed = envSchema.safeParse({
     EXPO_PUBLIC_APP_ENV: rawEnv.EXPO_PUBLIC_APP_ENV || undefined,
