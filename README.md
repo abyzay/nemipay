@@ -8,6 +8,14 @@ Solo necesitas tu teléfono. No necesitas comprar terminales bancarias, no pagas
 
 > Este proyecto participa en el **[Hackatón México](https://hackatonmexico.com/)** integrando la API de **[Pey](https://pey.build)** para cobros digitales con **CoDi**.
 
+## Demo en vivo (Pruebas)
+
+Prueba la aplicación directamente desde tu navegador en **[https://nemipay.netlify.app/](https://nemipay.netlify.app/)**:
+
+- **Landing + demo interactiva en marco móvil:** [https://nemipay.netlify.app/](https://nemipay.netlify.app/)
+- **App en pantalla completa:** [https://nemipay.netlify.app/app.html](https://nemipay.netlify.app/app.html)
+- **Cuenta demo:** `demo@nemipay.mx` / `12345678` *(también puedes crear tu propia cuenta con confirmación de correo y registrar tu CLABE en Perfil → Métodos de pago).*
+
 ---
 
 ## ¿Qué problema resuelve?
@@ -319,6 +327,7 @@ npm run lint             # Revisa estilo y reglas de código (ESLint + Prettier)
 npm test                 # Corre las pruebas de la app (Jest + Testing Library)
 npm run functions:test   # Corre las pruebas de Edge Functions (requiere Deno)
 npm run build:web        # Genera la versión web lista para publicar en dist/
+npm run build:web:landing # Envuelve dist/ con la landing page y demo en marco móvil
 ```
 
 Si usas **Docker Desktop** para trabajar con Supabase en local:
