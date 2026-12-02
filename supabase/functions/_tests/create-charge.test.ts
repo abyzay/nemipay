@@ -243,3 +243,61 @@ Deno.test(
     }
   }
 );
+
+Deno.test('create-charge permite cobros desde $0.02 MXN (2 centavos) y rechaza $0.01 MXN', async () => {
+  const { handler, repo } = setup();
+
+  const tooLowRes = await handler(
+    new Request('http://localhost/create-charge', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer valid-a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ amountCents: 1, concept: 'Muy bajo' }),
+    })
+  );
+  assertEquals(tooLowRes.status, 400);
+
+  const minFreeRes = await handler(
+    new Request('http://localhost/create-charge', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer valid-a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ amountCents: 2, concept: 'Micro cobro' }),
+    })
+  );
+  assertEquals(minFreeRes.status, 201);
+  const minFreeDto = await minFreeRes.json();
+  assertEquals(minFreeDto.amountCents, 2);
+
+  const microProdId = 'eeeeeeee-1111-2222-3333-444444444444';
+  repo.products.set(microProdId, {
+    id: microProdId,
+    merchant_id: MERCHANT_A,
+    name: 'Producto micro',
+    price_cents: 2,
+    active: true,
+  });
+
+  const itemRes = await handler(
+    new Request('http://localhost/create-charge', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer valid-a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({
+        items: [{ productId: microProdId, quantity: 1 }],
+      }),
+    })
+  );
+  assertEquals(itemRes.status, 201);
+  const itemDto = await itemRes.json();
+  assertEquals(itemDto.amountCents, 2);
+});

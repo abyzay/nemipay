@@ -152,6 +152,50 @@ describe('CobrarScreen (/cobrar) y ChargeScreen (/collect)', () => {
     expect(onBackPress).toHaveBeenCalledTimes(1);
   });
 
+  it('permite cobros desde $0.02 MXN en CobrarScreen y bloquea $0.01 MXN', async () => {
+    await renderWithProviders(<CobrarScreen onBackPress={jest.fn()} />);
+
+    await fireEvent.press(screen.getByTestId('keypad-key-.'));
+    await fireEvent.press(screen.getByTestId('keypad-key-0'));
+    await fireEvent.press(screen.getByTestId('keypad-key-1'));
+    expect(screen.getByTestId('free-amount-display')).toHaveTextContent('$0.01');
+    expect(screen.getByTestId('free-amount-charge-button').props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+
+    await fireEvent.press(screen.getByTestId('keypad-key-backspace'));
+    await fireEvent.press(screen.getByTestId('keypad-key-2'));
+    expect(screen.getByTestId('free-amount-display')).toHaveTextContent('$0.02');
+    expect(screen.getByTestId('free-amount-charge-button').props.accessibilityState).toMatchObject({
+      disabled: false,
+    });
+
+    const createdCharge: Charge = {
+      id: 'bb7d7aac-f256-4e36-b32c-ecd2d8117055',
+      status: 'AWAITING_PAYMENT',
+      amountCents: 2,
+      currency: 'MXN',
+      concept: 'Cobro NemiPay',
+      items: null,
+      qrPayload: 'CODI://PAYLOAD-2CENTS',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      paidAt: null,
+      paidAfterExpiry: false,
+      failureReason: null,
+      createdAt: new Date().toISOString(),
+    };
+    mockCreateCharge.mockResolvedValue(createdCharge);
+
+    await fireEvent.press(screen.getByTestId('free-amount-charge-button'));
+
+    await waitFor(() => {
+      expect(mockCreateCharge).toHaveBeenCalledWith(
+        { amountCents: 2, concept: 'Cobro NemiPay' },
+        expect.any(String)
+      );
+    });
+  });
+
   it('ChargeScreen muestra el QR protagonista con monto, concepto, reloj y cancelación', async () => {
     const charge: Charge = {
       id: 'bb7d7aac-f256-4e36-b32c-ecd2d8117054',

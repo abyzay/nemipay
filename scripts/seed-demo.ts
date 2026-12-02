@@ -42,61 +42,61 @@ const TAQUERIA_CATEGORIES: readonly SeedCategory[] = [
 const TAQUERIA_PRODUCTS: readonly SeedProduct[] = [
   {
     name: 'Tacos de bistec',
-    price_cents: 2800,
+    price_cents: 2,
     category: 'Tacos',
     description: 'Bistec asado al carbón en tortilla caliente',
   },
   {
     name: 'Tacos al pastor',
-    price_cents: 2500,
+    price_cents: 3,
     category: 'Tacos',
     description: 'Pastor con piña asada, cilantro y cebolla',
   },
   {
     name: 'Tacos de suadero',
-    price_cents: 2600,
+    price_cents: 2,
     category: 'Tacos',
     description: 'Suadero doradito con salsa verde o roja',
   },
   {
     name: 'Tacos de chorizo',
-    price_cents: 2500,
+    price_cents: 3,
     category: 'Tacos',
     description: 'Chorizo artesanal con cebolla caramelizada',
   },
   {
     name: 'Quesadilla',
-    price_cents: 3500,
+    price_cents: 2,
     category: 'Antojitos',
     description: 'Tortilla recién hecha con queso Oaxaca fundido',
   },
   {
     name: 'Tostadas',
-    price_cents: 3000,
+    price_cents: 3,
     category: 'Antojitos',
     description: 'Tostada crujiente preparada al gusto',
   },
   {
     name: 'Gringa al pastor',
-    price_cents: 5500,
+    price_cents: 2,
     category: 'Antojitos',
     description: 'Doble tortilla de harina con queso y pastor',
   },
   {
     name: 'Refresco',
-    price_cents: 2200,
+    price_cents: 3,
     category: 'Bebidas',
     description: 'Refresco bien frío en botella de 355 ml',
   },
   {
     name: 'Agua de horchata',
-    price_cents: 2500,
+    price_cents: 2,
     category: 'Bebidas',
     description: 'Vaso grande de 500 ml con canela',
   },
   {
     name: 'Flan napolitano',
-    price_cents: 3500,
+    price_cents: 3,
     category: 'Postres',
     description: 'Rebanada casera con caramelo suave',
   },
@@ -229,6 +229,29 @@ async function main(): Promise<void> {
   const missingProducts = TAQUERIA_PRODUCTS.filter(
     (item) => !existingByName.has(item.name.toLowerCase())
   );
+
+  const existingToSync = TAQUERIA_PRODUCTS.filter((item) =>
+    existingByName.has(item.name.toLowerCase())
+  );
+
+  for (const item of existingToSync) {
+    const productId = existingByName.get(item.name.toLowerCase());
+    if (!productId) continue;
+
+    const { error: updateError } = await supabase
+      .from('products')
+      .update({ price_cents: item.price_cents })
+      .eq('id', productId)
+      .eq('merchant_id', userId);
+
+    if (updateError) {
+      throw new Error(`Error actualizando precio de ${item.name}: ${updateError.message}`);
+    }
+  }
+
+  if (existingToSync.length > 0) {
+    console.log(`Actualizados ${existingToSync.length} precios de productos existentes.`);
+  }
 
   if (missingProducts.length > 0) {
     const { error: insertError } = await supabase.from('products').insert(

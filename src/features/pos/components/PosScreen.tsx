@@ -342,7 +342,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
       return;
     }
 
-    if (totalCents < 100 || createChargeMutation.isPending || isSubmittingChargeRef.current) {
+    if (totalCents < 2 || createChargeMutation.isPending || isSubmittingChargeRef.current) {
       return;
     }
 
@@ -777,14 +777,14 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
         unitsCount={unitsCount}
         totalCents={totalCents}
         activeItem={activeItem}
-        disabled={totalCents < 100}
+        disabled={totalCents < 2}
         loading={createChargeMutation.isPending}
         onIncrementActive={(product) => incrementProduct(product, false)}
         onDecrementActive={decrementProduct}
         onRemoveActive={removeProductFromCart}
         onOpenSummaryPress={() => setSummaryVisible(true)}
         onCobrarPress={() => {
-          if (totalCents >= 100) {
+          if (totalCents >= 2) {
             setErrorMessage(null);
             setSummaryVisible(true);
           }

@@ -14,6 +14,8 @@ export interface FreeAmountKeypadProps {
   onChargeCreated?: (chargeId: string) => void;
 }
 
+const MIN_FREE_AMOUNT_CENTS = 2;
+
 const KEYPAD_ROWS: readonly (readonly string[])[] = [
   ['1', '2', '3'],
   ['4', '5', '6'],
@@ -62,7 +64,11 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
       return;
     }
 
-    if (amountCents < 100 || createChargeMutation.isPending || isSubmittingRef.current) {
+    if (
+      amountCents < MIN_FREE_AMOUNT_CENTS ||
+      createChargeMutation.isPending ||
+      isSubmittingRef.current
+    ) {
       return;
     }
 
@@ -100,7 +106,7 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
     }
   };
 
-  const minRequiredCents = splitEnabled ? 200 : 100;
+  const minRequiredCents = splitEnabled ? 200 : MIN_FREE_AMOUNT_CENTS;
   const isAmountValid = amountCents >= minRequiredCents;
   const canCharge = isAmountValid && !createChargeMutation.isPending;
 

@@ -25,25 +25,25 @@ export const POS_TEMPLATES: readonly PosTemplateOption[] = [
     items: [
       {
         name: 'Tacos de bistec',
-        priceCents: 2800,
+        priceCents: 2,
         category: 'Tacos',
         description: 'Tortilla recién hecha con bistec al carbón',
       },
       {
         name: 'Tacos al pastor',
-        priceCents: 2500,
+        priceCents: 3,
         category: 'Tacos',
         description: 'Con piña, cilantro y cebolla',
       },
       {
         name: 'Refresco',
-        priceCents: 2200,
+        priceCents: 2,
         category: 'Bebidas',
         description: 'Refresco bien frío de 355 ml',
       },
       {
         name: 'Agua de horchata',
-        priceCents: 2500,
+        priceCents: 3,
         category: 'Bebidas',
         description: 'Vaso grande de 500 ml',
       },
@@ -55,25 +55,25 @@ export const POS_TEMPLATES: readonly PosTemplateOption[] = [
     items: [
       {
         name: 'Agua 600ml',
-        priceCents: 1500,
+        priceCents: 2,
         category: 'Bebidas',
         description: 'Agua purificada fría de 600 ml',
       },
       {
         name: 'Refresco 600ml',
-        priceCents: 2200,
+        priceCents: 3,
         category: 'Bebidas',
         description: 'Refresco frío de 600 ml',
       },
       {
         name: 'Pan dulce',
-        priceCents: 1800,
+        priceCents: 2,
         category: 'Postres',
         description: 'Pieza recién horneada',
       },
       {
         name: 'Leche 1L',
-        priceCents: 2800,
+        priceCents: 3,
         category: 'General',
         description: 'Leche entera en envase de 1 litro',
       },
@@ -85,25 +85,25 @@ export const POS_TEMPLATES: readonly PosTemplateOption[] = [
     items: [
       {
         name: 'Vaso chico',
-        priceCents: 3500,
+        priceCents: 2,
         category: 'Postres',
         description: 'Fruta picada fresca de temporada',
       },
       {
         name: 'Vaso grande',
-        priceCents: 5000,
+        priceCents: 3,
         category: 'Postres',
         description: 'Porción grande con chile y limón',
       },
       {
         name: 'Charola preparada',
-        priceCents: 7500,
+        priceCents: 2,
         category: 'Antojitos',
         description: 'Charola mixta con toppings al gusto',
       },
       {
         name: 'Jugo natural 500ml',
-        priceCents: 4000,
+        priceCents: 3,
         category: 'Bebidas',
         description: 'Jugo recién exprimido de 500 ml',
       },

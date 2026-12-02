@@ -38,7 +38,7 @@ export function PosOrderSummaryModal({
 }: PosOrderSummaryModalProps) {
   const { tokens } = useAppTheme();
   const unitsLabel = unitsCount === 1 ? '1 artículo' : `${unitsCount} artículos`;
-  const minTotal = splitEnabled ? 200 : 100;
+  const minTotal = splitEnabled ? 200 : 2;
   const canGenerate = totalCents >= minTotal && cartItems.length > 0 && !isGeneratingQr;
 
   return (

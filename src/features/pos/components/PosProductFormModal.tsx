@@ -109,8 +109,8 @@ export function PosProductFormModal({
     }
 
     const priceCents = parseAmountInputToCents(priceText, env.maxChargeCents);
-    if (priceCents < 100) {
-      setErrorMessage('El precio mínimo es de $1.00 MXN.');
+    if (priceCents < 2) {
+      setErrorMessage('El precio mínimo es de $0.02 MXN.');
       return;
     }
 

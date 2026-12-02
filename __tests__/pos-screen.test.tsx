@@ -366,4 +366,61 @@ describe('PosScreen (Punto de venta móvil con categorías CRUD y fotos WebP)', 
     expect(screen.getByText('Refresco')).toBeOnTheScreen();
     expect(screen.queryByText('Tacos especiales')).toBeNull();
   });
+
+  it('permite crear y cobrar un producto con precio de $0.02 MXN en el POS', async () => {
+    const onChargeCreated = jest.fn();
+    mockCreateCharge.mockResolvedValueOnce({
+      id: 'charge-pos-micro',
+      status: 'AWAITING_PAYMENT',
+      amountCents: 2,
+      currency: 'MXN',
+      concept: '1× Chicle',
+      items: null,
+      qrPayload: 'CODI://QR-MICRO',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      paidAt: null,
+      paidAfterExpiry: false,
+      failureReason: null,
+      createdAt: new Date().toISOString(),
+    });
+
+    await renderWithProviders(<PosScreen onChargeCreated={onChargeCreated} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pos-add-product-button')).toBeOnTheScreen();
+    });
+
+    await fireEvent.press(screen.getByTestId('pos-add-product-button'));
+    await fireEvent.changeText(screen.getByTestId('pos-form-name-input'), 'Chicle');
+    await fireEvent.changeText(screen.getByTestId('pos-form-price-input'), '0.02');
+    await fireEvent.press(screen.getByTestId('pos-form-save-button'));
+
+    await waitFor(() => {
+      expect(mockCreateProduct).toHaveBeenCalledWith(
+        'merchant-1',
+        expect.objectContaining({
+          name: 'Chicle',
+          priceCents: 2,
+        })
+      );
+      expect(screen.getByText('Chicle')).toBeOnTheScreen();
+    });
+
+    await fireEvent.press(screen.getByTestId('pos-product-card-prod-3'));
+    expect(screen.getByTestId('pos-checkout-total')).toHaveTextContent('$0.02');
+    expect(screen.getByTestId('pos-checkout-qr-button').props.accessibilityState).toMatchObject({
+      disabled: false,
+    });
+
+    await fireEvent.press(screen.getByTestId('pos-checkout-qr-button'));
+    await fireEvent.press(screen.getByTestId('pos-summary-generate-qr-button'));
+
+    await waitFor(() => {
+      expect(mockCreateCharge).toHaveBeenCalledWith(
+        { items: [{ productId: 'prod-3', quantity: 1 }] },
+        expect.any(String)
+      );
+      expect(onChargeCreated).toHaveBeenCalledWith('charge-pos-micro');
+    });
+  });
 });

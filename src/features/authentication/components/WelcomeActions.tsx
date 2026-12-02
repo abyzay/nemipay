@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppButton } from '@/components/ui';
 import { useAppTheme } from '@/hooks';
 
@@ -20,43 +20,25 @@ export function WelcomeActions({ onLoginPress, onCreateAccountPress }: WelcomeAc
         {
           paddingHorizontal: tokens.layout.screenHorizontalPadding,
           paddingBottom: tokens.spacing.space4,
-          gap: tokens.spacing.space2,
+          gap: tokens.spacing.space3,
         },
       ]}
     >
       <AppButton
         variant="primary"
+        label="Iniciar sesión"
+        onPress={onLoginPress}
+        testID="welcome-login-button"
+        style={{ borderRadius: tokens.radius.radiusFull }}
+      />
+
+      <AppButton
+        variant="outlined"
         label="Comenzar"
         onPress={onCreateAccountPress}
         testID="welcome-register-button"
         style={{ borderRadius: tokens.radius.radiusFull }}
       />
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Iniciar sesión"
-        onPress={onLoginPress}
-        testID="welcome-login-button"
-        style={({ pressed }) => [
-          styles.loginButton,
-          {
-            minHeight: tokens.layout.minTouchTarget,
-            borderRadius: tokens.radius.radiusFull,
-            backgroundColor: pressed ? tokens.colors.lavenderSoft : 'transparent',
-          },
-        ]}
-      >
-        <Text
-          style={{
-            fontFamily: tokens.typography.families.semiBold,
-            fontSize: tokens.typography.scale.button.fontSize,
-            lineHeight: tokens.typography.scale.button.lineHeight,
-            color: tokens.colors.primary,
-          }}
-        >
-          Iniciar sesión
-        </Text>
-      </Pressable>
     </View>
   );
 }
@@ -64,10 +46,5 @@ export function WelcomeActions({ onLoginPress, onCreateAccountPress }: WelcomeAc
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-  },
-  loginButton: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

@@ -51,7 +51,7 @@ export const createChargeItemSchema = z.object({
 export const MAX_SAFE_PG_INT_CENTS = 2_147_483_647;
 
 export const createChargeFreeAmountSchema = z.object({
-  amountCents: z.number().int().min(100).max(MAX_SAFE_PG_INT_CENTS),
+  amountCents: z.number().int().min(2).max(MAX_SAFE_PG_INT_CENTS),
   concept: z.string().trim().min(1).max(60).optional(),
   items: z.undefined().optional(),
 });

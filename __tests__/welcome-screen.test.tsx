@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { AppProviders } from '@/components/layout';
 import { createQueryClient } from '@/config/queryClient';
@@ -50,6 +51,16 @@ describe('Pantalla de bienvenida (WelcomeScreen)', () => {
 
     expect(screen.getByText('Comenzar')).toBeOnTheScreen();
     expect(screen.getByText('Iniciar sesión')).toBeOnTheScreen();
+
+    const loginButton = screen.getByTestId('welcome-login-button');
+    const registerButton = screen.getByTestId('welcome-register-button');
+    expect(StyleSheet.flatten(loginButton.props.style)).toMatchObject({
+      backgroundColor: '#7200D9',
+    });
+    expect(StyleSheet.flatten(registerButton.props.style)).toMatchObject({
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+    });
 
     await fireEvent.press(screen.getByTestId('welcome-dot-1'));
     expect(screen.getByTestId('welcome-dot-1').props.accessibilityState).toEqual({

@@ -123,7 +123,7 @@ export function createChargeHandler(deps: CreateChargeDeps) {
           'items' in payload && payload.items
             ? { items: payload.items }
             : { amountCents: payload.amountCents!, concept: payload.concept },
-        minAmountCents: 100,
+        minAmountCents: 2,
         maxChargeCents,
       }),
     ]);

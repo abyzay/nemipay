@@ -1602,8 +1602,8 @@ function buildLandingHtml() {
                   <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
                 </svg>
               </div>
-              <h4>Secretos fuera del cliente</h4>
-              <p><code>PEY_API_KEY</code>, <code>PEY_WEBHOOK_SECRET</code> y <code>SERVICE_ROLE_KEY</code> viven únicamente en Supabase Secrets.</p>
+              <h4>Llaves de idempotencia</h4>
+              <p>Cada cobro se protege con llaves únicas y control de frecuencia en servidor, evitando cargos duplicados ante reintentos o fallos de red.</p>
             </div>
           </div>
 

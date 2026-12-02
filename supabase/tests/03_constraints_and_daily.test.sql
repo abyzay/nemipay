@@ -8,12 +8,12 @@ values ('11111111-1111-1111-1111-111111111111', 'merchant1@nemipay.test', 'authe
 insert into public.merchants (id, name)
 values ('11111111-1111-1111-1111-111111111111', 'Comercio Restricciones');
 
--- 1. Check amount_cents >= 100
+-- 1. Check amount_cents >= 2
 select throws_ok(
-  $$ insert into public.charges (merchant_id, amount_cents, concept, idempotency_key, request_hash, expires_at) values ('11111111-1111-1111-1111-111111111111', 99, 'Menor a peso', 'k-low', 'h', now() + interval '5 minutes') $$,
+  $$ insert into public.charges (merchant_id, amount_cents, concept, idempotency_key, request_hash, expires_at) values ('11111111-1111-1111-1111-111111111111', 1, 'Menor a dos centavos', 'k-low', 'h', now() + interval '5 minutes') $$,
   '23514',
   null,
-  'amount_cents < 100 rechazado por check constraint'
+  'amount_cents < 2 rechazado por check constraint'
 );
 
 -- 2. Unique (merchant_id, idempotency_key)
