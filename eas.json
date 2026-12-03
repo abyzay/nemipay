@@ -20,9 +20,18 @@
       }
     },
     "production": {
+      "environment": "production",
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_APP_ENV": "production"
+      }
+    },
+    "production-apk": {
+      "extends": "production",
+      "distribution": "internal",
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
       }
     }
   }

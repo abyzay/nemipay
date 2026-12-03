@@ -7,13 +7,13 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.nemipay.app"
     },
     "android": {
       "package": "com.nemipay.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#7200D9",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -50,6 +50,18 @@
           "backgroundColor": "#FFFFFF"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "appEnv": "development",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "dd45a64d-b975-4f15-9db2-59808c72e6ce"
+      }
+    },
+    "owner": "abyzay01"
   }
 }
