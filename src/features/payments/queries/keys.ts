@@ -13,4 +13,5 @@ export const paymentKeys = {
   categories: () => ['categories'] as const,
   merchant: (userId: string) => ['merchant', userId] as const,
   bankAccount: (userId: string) => ['bank-account', userId] as const,
+  peyConfig: (userId: string) => ['pey-config', userId] as const,
 } as const;

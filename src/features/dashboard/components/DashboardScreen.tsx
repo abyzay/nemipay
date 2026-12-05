@@ -30,6 +30,7 @@ import { fetchMovementsPage } from '@/features/movements/services';
 import type { TodayMovement } from '@/features/movements/types';
 import { paymentKeys } from '@/features/payments/queries/keys';
 import { fetchDailySummary } from '@/features/payments/services/chargesService';
+import { fetchPeyConfig } from '@/features/profile/services/peyConfigService';
 import { useAppTheme } from '@/hooks';
 import { useUiStore } from '@/stores';
 import { formatCurrencyFromCents } from '@/utils/currency';
@@ -119,6 +120,12 @@ export function DashboardScreen() {
     refetchInterval: isForegroundActive ? 30_000 : false,
   });
 
+  const peyConfigQuery = useQuery({
+    queryKey: paymentKeys.peyConfig(userId),
+    queryFn: fetchPeyConfig,
+    enabled,
+  });
+
   const greetingName = getGreetingName(merchantQuery.data?.name, authenticatedUser?.displayName);
   const totalConfirmedCents = summaryQuery.data?.totalConfirmedCents ?? 0;
   const countConfirmed = summaryQuery.data?.countConfirmed ?? 0;
@@ -129,6 +136,12 @@ export function DashboardScreen() {
     (summaryQuery.isRefetching && !summaryQuery.isLoading) ||
     (recentMovementsQuery.isRefetching && !recentMovementsQuery.isLoading);
 
+  const peyConfig = peyConfigQuery.data;
+  const completedWizardSteps = peyConfig?.wizard.filter((step) => step.completed).length ?? 0;
+  const showPeySetupBanner = Boolean(
+    peyConfig && (!peyConfig.readyForPayments || !peyConfig.codiEnabled)
+  );
+
   const handleRefresh = () => {
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() }),
@@ -136,6 +149,9 @@ export function DashboardScreen() {
       queryClient.invalidateQueries({ queryKey: billKeys.open() }),
       userId
         ? queryClient.invalidateQueries({ queryKey: paymentKeys.merchant(userId) })
+        : Promise.resolve(),
+      userId
+        ? queryClient.invalidateQueries({ queryKey: paymentKeys.peyConfig(userId) })
         : Promise.resolve(),
     ]);
   };
@@ -435,6 +451,69 @@ export function DashboardScreen() {
             </Pressable>
           ))}
         </View>
+
+        {showPeySetupBanner ? (
+          <View
+            testID="dashboard-pey-setup-banner"
+            style={[
+              styles.setupBanner,
+              {
+                marginTop: tokens.spacing.space5,
+                backgroundColor: tokens.colors.lavenderSoft,
+                borderColor: tokens.colors.lavenderBorder,
+                borderRadius: tokens.radius.radiusCard,
+                padding: tokens.spacing.space4,
+                gap: tokens.spacing.space3,
+              },
+            ]}
+          >
+            <View style={styles.setupBannerHeader}>
+              <AppBadge
+                label={
+                  peyConfig?.connected
+                    ? `${completedWizardSteps}/6 pasos`
+                    : 'Configuración pendiente'
+                }
+                variant="warning"
+                icon="key-round"
+              />
+            </View>
+            <Text
+              style={[
+                styles.setupBannerTitle,
+                {
+                  fontFamily: tokens.typography.families.bold,
+                  color: tokens.colors.textPrimary,
+                },
+              ]}
+            >
+              Activa tus cobros CoDi con tu cuenta Pey
+            </Text>
+            <Text
+              style={[
+                styles.setupBannerBody,
+                {
+                  fontFamily: tokens.typography.families.regular,
+                  color: tokens.colors.textSecondary,
+                },
+              ]}
+            >
+              Conecta tu API Key y tu Webhook único de portal.pey.mx en el asistente de 6 pasos.
+            </Text>
+            <AppButton
+              variant="primary"
+              size="md"
+              leftIcon="sparkles"
+              label={
+                peyConfig?.connected
+                  ? `Continuar configuración (${completedWizardSteps}/6)`
+                  : 'Iniciar configuración'
+              }
+              onPress={() => router.push('/setup-pey')}
+              testID="dashboard-start-setup-button"
+            />
+          </View>
+        ) : null}
 
         {openBills.length > 0 ? (
           <View
@@ -1029,5 +1108,21 @@ const styles = StyleSheet.create({
   openBillCtaText: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  setupBanner: {
+    borderWidth: 1,
+  },
+  setupBannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  setupBannerTitle: {
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  setupBannerBody: {
+    fontSize: 13,
+    lineHeight: 18,
   },
 });

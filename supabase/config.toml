@@ -57,3 +57,6 @@ verify_jwt = true
 
 [functions.manage-bank-account]
 verify_jwt = true
+
+[functions.manage-pey-config]
+verify_jwt = true

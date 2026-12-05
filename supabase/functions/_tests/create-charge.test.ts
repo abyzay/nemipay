@@ -1,4 +1,5 @@
 import { assertEquals, assertThrows } from 'jsr:@std/assert@1';
+import { encryptSecret } from '../_shared/crypto.ts';
 import { FakePeyAdapter } from '../_shared/peyFake.ts';
 import { createChargeHandler } from '../create-charge/index.ts';
 import { InMemoryEdgeRepository } from './inMemoryRepo.ts';
@@ -9,8 +10,9 @@ const PROD_1 = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const PROD_2 = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const PROD_INACTIVE = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const PROD_OTHER = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+const TEST_ENCRYPTION_KEY = 'test-master-encryption-key-32bytes';
 
-function setup() {
+async function setup() {
   const repo = new InMemoryEdgeRepository();
   repo.products.set(PROD_1, {
     id: PROD_1,
@@ -47,7 +49,7 @@ function setup() {
     pey_bank_account_id: 'ba-merchant-a-active',
     alias: 'Cuenta Principal',
     legal_name: 'Comercio A SA',
-    clabe: '012180015544332211',
+    clabe: '012180015826225713',
     bank_name: 'BBVA',
     entity_type: 'BUSINESS',
     tax_id: null,
@@ -59,6 +61,21 @@ function setup() {
   });
 
   const pey = new FakePeyAdapter();
+  await repo.upsertMerchantPeyConfig(MERCHANT_A, {
+    webhook_token_hash: 'hash-a',
+    webhook_url: 'https://test-project.supabase.co/functions/v1/pey-webhook/wh_test_a',
+    bank_account_mode: 'REGISTERED_BANK_ACCOUNT',
+    pey_api_key_configured: true,
+    pey_webhook_secret_configured: true,
+    pey_connectivity_ok: true,
+    codi_enabled: true,
+    onboarding_step: 6,
+  });
+  await repo.upsertMerchantPeySecrets(MERCHANT_A, {
+    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY),
+    pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY),
+  });
+
   const handler = createChargeHandler({
     authenticate: async (req) => {
       const auth = req.headers.get('authorization');
@@ -66,7 +83,8 @@ function setup() {
       return null;
     },
     repo,
-    pey,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
   });
 
   return { repo, pey, handler };
@@ -84,7 +102,7 @@ Deno.test('FakePeyAdapter se niega a cargarse si APP_ENV=production', () => {
 });
 
 Deno.test('create-charge rechaza sin JWT con 401', async () => {
-  const { handler } = setup();
+  const { handler } = await setup();
   const res = await handler(
     new Request('http://localhost/create-charge', {
       method: 'POST',
@@ -101,7 +119,7 @@ Deno.test('create-charge rechaza sin JWT con 401', async () => {
 Deno.test(
   'create-charge idempotencia: misma key mismo body -> 200; distinto body -> 409',
   async () => {
-    const { handler, pey } = setup();
+    const { handler, pey } = await setup();
     const key = crypto.randomUUID();
 
     const res1 = await handler(
@@ -155,7 +173,7 @@ Deno.test(
 Deno.test(
   'create-charge calcula total en servidor y snapshot no cambia si cambia el precio',
   async () => {
-    const { handler, repo } = setup();
+    const { handler, repo } = await setup();
 
     const res = await handler(
       new Request('http://localhost/create-charge', {
@@ -190,7 +208,7 @@ Deno.test(
 Deno.test(
   'create-charge rechaza items y amountCents juntos, productos ajenos/inactivos y cantidades inválidas',
   async () => {
-    const { handler } = setup();
+    const { handler } = await setup();
 
     const bothRes = await handler(
       new Request('http://localhost/create-charge', {
@@ -245,7 +263,7 @@ Deno.test(
 );
 
 Deno.test('create-charge permite cobros desde $0.02 MXN (2 centavos) y rechaza $0.01 MXN', async () => {
-  const { handler, repo } = setup();
+  const { handler, repo } = await setup();
 
   const tooLowRes = await handler(
     new Request('http://localhost/create-charge', {

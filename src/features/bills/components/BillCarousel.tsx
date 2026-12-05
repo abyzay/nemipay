@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { router } from 'expo-router';
 import { AppButton } from '@/components/ui';
+import { isPeySetupRequiredError } from '@/features/profile/services/peyConfigService';
 import { useAppTheme } from '@/hooks';
 import { generateIdempotencyKey } from '@/services/security/crypto';
 import { useShareCharge } from '../hooks/useShareCharge';
@@ -56,7 +58,9 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
     {}
   );
   const [shareErrors, setShareErrors] = useState<Record<string, string>>({});
+  const [shareSetupNeeded, setShareSetupNeeded] = useState<Record<string, boolean>>({});
   const [freeSubmitError, setFreeSubmitError] = useState<string | null>(null);
+  const [freeSetupNeeded, setFreeSetupNeeded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const inFlightKeysRef = useRef<Map<string, string>>(new Map());
@@ -136,6 +140,12 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
         delete copy[participantId];
         return copy;
       });
+      setShareSetupNeeded((prev) => {
+        if (!prev[participantId]) return prev;
+        const copy = { ...prev };
+        delete copy[participantId];
+        return copy;
+      });
 
       try {
         await shareChargeMutation.mutateAsync({
@@ -145,6 +155,10 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
       } catch (err) {
         const message = err instanceof Error ? err.message : 'No pudimos generar el QR.';
         setShareErrors((prev) => ({ ...prev, [participantId]: message }));
+        setShareSetupNeeded((prev) => ({
+          ...prev,
+          [participantId]: isPeySetupRequiredError(err),
+        }));
       } finally {
         inFlightParticipantSetRef.current.delete(participantId);
         setGeneratingParticipantIds((prev) => ({ ...prev, [participantId]: false }));
@@ -255,6 +269,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
 
     isSubmittingFreeRef.current = true;
     setFreeSubmitError(null);
+    setFreeSetupNeeded(false);
 
     const normalizedLabel = label.trim();
     const signature = `${detail.bill.id}:${amountCents}:${normalizedLabel}`;
@@ -281,6 +296,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
       }
       return true;
     } catch (err) {
+      setFreeSetupNeeded(isPeySetupRequiredError(err));
       setFreeSubmitError(
         err instanceof Error ? err.message : 'No pudimos generar el QR para esta aportación.'
       );
@@ -332,6 +348,8 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
               qrSize={qrSize}
               isGenerating={Boolean(generatingParticipantIds[item.participant.id])}
               errorMessage={shareErrors[item.participant.id]}
+              needsPeySetup={Boolean(shareSetupNeeded[item.participant.id])}
+              onOpenSetup={() => router.push('/setup-pey')}
               onRegenerateExpired={handleRegenerateExpired}
               onRetryShare={(pid) => void reserveParticipantQr(pid, false)}
             />
@@ -341,6 +359,8 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
               availableCents={freeAvailableCents}
               isSubmitting={shareChargeMutation.isPending}
               errorMessage={freeSubmitError}
+              needsPeySetup={freeSetupNeeded}
+              onOpenSetup={() => router.push('/setup-pey')}
               onSubmit={(amt, lbl) => handleCreateFreeShare(amt, lbl)}
             />
           )

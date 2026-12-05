@@ -28,9 +28,12 @@ declare module 'npm:zod@3.24.2' {
   export interface ZodSchema<T = any> {
     uuid(): ZodSchema<string>;
     trim(): ZodSchema<string>;
-    min(length: number): ZodSchema<T>;
-    max(length: number): ZodSchema<T>;
+    min(length: number, message?: string): ZodSchema<T>;
+    max(length: number, message?: string): ZodSchema<T>;
     int(): ZodSchema<number>;
+    regex(pattern: RegExp, message?: string): ZodSchema<string>;
+    startsWith(prefix: string, message?: string): ZodSchema<string>;
+    nullable(): ZodSchema<T | null>;
     optional(): ZodSchema<T | undefined>;
     strict(): ZodSchema<T>;
     passthrough(): ZodSchema<T>;
@@ -39,15 +42,23 @@ declare module 'npm:zod@3.24.2' {
     parse(data: unknown): T;
     safeParse(
       data: unknown
-    ): { success: true; data: T } | { success: false; error: { issues: unknown[] } };
+    ): { success: true; data: T } | { success: false; error: { issues: { message?: string }[] } };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  export namespace z {
+    export type infer<TSchema extends ZodSchema> =
+      TSchema extends ZodSchema<infer TOut> ? TOut : never;
   }
 
   export const z: {
     string(): ZodSchema<string>;
     number(): ZodSchema<number>;
+    boolean(): ZodSchema<boolean>;
     undefined(): ZodSchema<undefined>;
     literal<T extends string | number | boolean>(value: T): ZodSchema<T>;
     enum<const T extends readonly [string, ...string[]]>(values: T): ZodSchema<T[number]>;
+    preprocess<T>(fn: (val: unknown) => unknown, schema: ZodSchema<T>): ZodSchema<T>;
     object(shape: Record<string, ZodSchema>): ZodSchema;
     array(item: ZodSchema): ZodSchema;
     union(options: ZodSchema[]): ZodSchema;
@@ -58,6 +69,7 @@ declare module 'npm:zod@3.24.2' {
 declare module 'jsr:@std/assert@1' {
   export function assertEquals(actual: unknown, expected: unknown, msg?: string): void;
   export function assertThrows(fn: () => unknown, ...args: unknown[]): unknown;
+  export function assertRejects(fn: () => Promise<unknown>, ...args: unknown[]): Promise<unknown>;
 }
 
 declare module 'npm:@supabase/supabase-js@2' {
@@ -76,6 +88,7 @@ declare module 'npm:@supabase/supabase-js@2' {
   export interface SupabaseQueryBuilder extends PromiseLike<SupabaseQueryResult> {
     select(columns?: string, options?: Record<string, unknown>): SupabaseQueryBuilder;
     insert(values: unknown): SupabaseQueryBuilder;
+    upsert(values: unknown, options?: Record<string, unknown>): SupabaseQueryBuilder;
     update(values: unknown): SupabaseQueryBuilder;
     eq(column: string, value: unknown): SupabaseQueryBuilder;
     gte(column: string, value: unknown): SupabaseQueryBuilder;

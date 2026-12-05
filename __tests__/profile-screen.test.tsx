@@ -5,6 +5,7 @@ import { createQueryClient } from '@/config/queryClient';
 import type { MerchantProfile } from '@/features/authentication/types';
 import { ProfileScreen } from '@/features/profile/components';
 import type { BankAccountRecord } from '@/features/profile/services/bankAccountService';
+import type { MerchantPeyStatus } from '@/features/profile/services/peyConfigService';
 import { useUiStore } from '@/stores';
 
 const mockFetchMerchantProfile = jest.fn();
@@ -12,6 +13,7 @@ const mockUpdateMerchantProfile = jest.fn();
 const mockFetchBankAccount = jest.fn();
 const mockRegisterBankAccount = jest.fn();
 const mockSyncBankAccountStatus = jest.fn();
+const mockFetchPeyConfig = jest.fn();
 
 jest.mock('@/features/authentication/services', () => {
   const actual = jest.requireActual('@/features/authentication/services');
@@ -32,6 +34,14 @@ jest.mock('@/features/profile/services/bankAccountService', () => {
   };
 });
 
+jest.mock('@/features/profile/services/peyConfigService', () => {
+  const actual = jest.requireActual('@/features/profile/services/peyConfigService');
+  return {
+    ...actual,
+    fetchPeyConfig: (...args: unknown[]) => mockFetchPeyConfig(...args),
+  };
+});
+
 function renderWithProviders(ui: React.ReactElement) {
   return render(
     <AppProviders
@@ -49,6 +59,7 @@ function renderWithProviders(ui: React.ReactElement) {
 describe('ProfileScreen (Mi perfil)', () => {
   let merchantState: MerchantProfile;
   let bankAccountState: BankAccountRecord | null;
+  let peyStatusState: MerchantPeyStatus;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -74,6 +85,33 @@ describe('ProfileScreen (Mi perfil)', () => {
       createdAt: '2026-11-25T00:00:00.000Z',
     };
     bankAccountState = null;
+    peyStatusState = {
+      connected: false,
+      merchantName: 'Tacos Nemi',
+      webhookUrl: null,
+      bankAccountMode: 'API_KEY_DEFAULT',
+      peyApiKeyConfigured: false,
+      peyWebhookSecretConfigured: false,
+      peyConnectivityOk: false,
+      peyConnectivityMessage: null,
+      peyConnectivityCheckedAt: null,
+      codiEnabled: false,
+      onboardingStep: 1,
+      lastWebhookAt: null,
+      bankAccount: null,
+      bankAccountReady: true,
+      readyForPayments: false,
+      wizard: [
+        { id: 1, title: 'Bienvenida', completed: false, detail: '' },
+        { id: 2, title: 'Conectar comercio', completed: false, detail: '' },
+        { id: 3, title: 'Credenciales Pey', completed: false, detail: '' },
+        { id: 4, title: 'Webhooks', completed: false, detail: '' },
+        { id: 5, title: 'Verificar conexión', completed: false, detail: '' },
+        { id: 6, title: 'Activar cobros CoDi', completed: false, detail: '' },
+      ],
+    };
+
+    mockFetchPeyConfig.mockImplementation(async () => ({ ...peyStatusState }));
 
     mockFetchMerchantProfile.mockImplementation(async () => ({ ...merchantState }));
     mockUpdateMerchantProfile.mockImplementation(async (_id, patch) => {
@@ -113,12 +151,26 @@ describe('ProfileScreen (Mi perfil)', () => {
     });
   });
 
-  it('muestra cabecera, menú completo, edita Mis datos y configura cuenta CLABE de 18 dígitos', async () => {
-    await renderWithProviders(<ProfileScreen onBackPress={jest.fn()} onLogoutPress={jest.fn()} />);
+  it('muestra botón Iniciar configuración, edita Mis datos y configura cuenta CLABE de 18 dígitos', async () => {
+    const onOpenSetupWizardPress = jest.fn();
+    await renderWithProviders(
+      <ProfileScreen
+        onBackPress={jest.fn()}
+        onOpenSetupWizardPress={onOpenSetupWizardPress}
+        onLogoutPress={jest.fn()}
+      />
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId('profile-merchant-name')).toHaveTextContent('María López');
     });
+
+    expect(screen.getByTestId('profile-pey-setup-card')).toBeOnTheScreen();
+    expect(screen.getByTestId('profile-start-setup-button')).toHaveTextContent(
+      'Iniciar configuración'
+    );
+    await fireEvent.press(screen.getByTestId('profile-start-setup-button'));
+    expect(onOpenSetupWizardPress).toHaveBeenCalledTimes(1);
 
     expect(screen.getByTestId('profile-backdrop')).toBeOnTheScreen();
     expect(screen.getByTestId('profile-business-subtitle')).toHaveTextContent('Tacos Nemi');
@@ -159,7 +211,7 @@ describe('ProfileScreen (Mi perfil)', () => {
       'La cuenta CLABE debe tener exactamente 18 dígitos.'
     );
 
-    await fireEvent.changeText(screen.getByTestId('profile-clabe-input'), '012180015544332211');
+    await fireEvent.changeText(screen.getByTestId('profile-clabe-input'), '012180015826225713');
     await fireEvent.press(screen.getByTestId('profile-entity-business-chip'));
     await fireEvent.changeText(screen.getByTestId('profile-tax-id-input'), 'nem260101abc');
     await fireEvent.press(screen.getByTestId('profile-bank-chip-BBVA'));
@@ -167,7 +219,7 @@ describe('ProfileScreen (Mi perfil)', () => {
 
     await waitFor(() => {
       expect(mockRegisterBankAccount).toHaveBeenCalledWith({
-        clabe: '012180015544332211',
+        clabe: '012180015826225713',
         legalName: 'María González',
         entityType: 'BUSINESS',
         taxId: 'NEM260101ABC',
@@ -185,7 +237,7 @@ describe('ProfileScreen (Mi perfil)', () => {
       expect(screen.getByTestId('profile-bank-status-badge')).toHaveTextContent(
         'Cuenta activa en CoDi'
       );
-      expect(screen.getByText('Activa · •••• 2211')).toBeOnTheScreen();
+      expect(screen.getByText('Activa · •••• 5713')).toBeOnTheScreen();
     });
   });
 

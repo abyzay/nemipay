@@ -1276,7 +1276,7 @@ function buildLandingHtml() {
               </div>
 
               <p class="demo-note">
-                Inicia sesión con la cuenta demo o crea tu propia cuenta con verificación de correo y registra tu CLABE en <strong>Perfil → Métodos de pago</strong>.
+                Inicia sesión con la cuenta demo o crea tu propia cuenta y conecta tu API Key y Webhook de Pey en el asistente de 6 pasos en <strong>Perfil → Iniciar configuración</strong>.
               </p>
             </div>
           </div>
@@ -1465,19 +1465,19 @@ function buildLandingHtml() {
                       <line x1="2" x2="22" y1="10" y2="10"></line>
                     </svg>
                   </div>
-                  <h3>Multitenancy listo: cada negocio cobra directo a su CLABE</h3>
+                  <h3>Multitenancy BYOK: cada negocio conecta su propia cuenta de Pey</h3>
                   <p>
-                    Cada comercio crea su cuenta con confirmación de correo y registra su cuenta CLABE de 18 dígitos, titular y tipo de persona desde Perfil. NemiPay gestiona el alta en Pey (<code>/bank-account</code>) y recibe automáticamente el webhook <code>bank.account.updated</code> cuando Banxico activa la cuenta.
+                    Cada comercio crea su cuenta y conecta su propia API Key y su URL de Webhook única (<code>.../pey-webhook/wh_&lt;token&gt;</code>) desde el asistente de 6 pasos en <strong>Perfil</strong>, cifradas en reposo con <strong>AES-256-GCM</strong>. Además, puede registrar opcionalmente una CLABE dedicada de 18 dígitos vía <code>/bank-account</code>.
                   </p>
                 </div>
                 <div class="clabe-preview" aria-hidden="true">
                   <div class="clabe-top">
-                    <span>Cuenta CLABE de liquidación</span>
-                    <span class="clabe-status">Activa en CoDi</span>
+                    <span>Asistente Pey · 6 pasos</span>
+                    <span class="clabe-status">BYOK Activo</span>
                   </div>
-                  <div class="clabe-digits">0121 8001 •••• ••57 13</div>
+                  <div class="clabe-digits">Webhook único por comercio</div>
                   <div style="font-size: 12.5px; color: var(--text-secondary)">
-                    Liquidación directa · Webhook automático + sincronización manual
+                    Credenciales cifradas AES-256-GCM + CLABE directa opcional
                   </div>
                 </div>
               </div>
@@ -1521,7 +1521,7 @@ function buildLandingHtml() {
                 </svg>
               </div>
               <h4>Servidor genera QR CoDi</h4>
-              <p>Una Edge Function valida precios en BD y solicita el QR a Pey con tu CLABE.</p>
+              <p>Una Edge Function valida precios en BD y solicita el QR a Pey con las credenciales cifradas del comercio.</p>
             </div>
 
             <div class="step-card">

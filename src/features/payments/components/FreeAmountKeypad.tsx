@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { AppButton, AppCheckbox, AppIcon, AppInput } from '@/components/ui';
 import { env } from '@/config/env';
 import { SplitSetupSheet } from '@/features/bills/components/SplitSetupSheet';
+import { isPeySetupRequiredError } from '@/features/profile/services/peyConfigService';
 import { useAppTheme } from '@/hooks';
 import { generateIdempotencyKey } from '@/services/security/crypto';
 import { formatCurrencyFromCents } from '@/utils/currency';
@@ -33,6 +34,7 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitSheetVisible, setSplitSheetVisible] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [needsPeySetup, setNeedsPeySetup] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
 
@@ -43,12 +45,14 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
 
   const handleKeyPress = (key: string) => {
     setErrorMessage(null);
+    setNeedsPeySetup(false);
     idempotencyKeyRef.current = null;
     setAmountInput((prev) => applyKeypadKey(prev, key, env.maxChargeCents));
   };
 
   const handleConceptChange = (text: string) => {
     setErrorMessage(null);
+    setNeedsPeySetup(false);
     idempotencyKeyRef.current = null;
     setConceptInput(text);
   };
@@ -74,6 +78,7 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
 
     isSubmittingRef.current = true;
     setErrorMessage(null);
+    setNeedsPeySetup(false);
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = generateIdempotencyKey();
     }
@@ -100,6 +105,7 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
         router.push({ pathname: '/collect', params: { chargeId: charge.id } });
       }
     } catch (error) {
+      setNeedsPeySetup(isPeySetupRequiredError(error));
       setErrorMessage(error instanceof Error ? error.message : 'No pudimos generar el cobro CoDi.');
     } finally {
       isSubmittingRef.current = false;
@@ -215,18 +221,30 @@ export function FreeAmountKeypad({ onChargeCreated }: FreeAmountKeypadProps) {
       </View>
 
       {errorMessage ? (
-        <Text
-          testID="free-amount-error"
-          style={[
-            styles.errorText,
-            {
-              fontFamily: tokens.typography.families.medium,
-              color: tokens.colors.error,
-            },
-          ]}
-        >
-          {errorMessage}
-        </Text>
+        <View style={{ gap: tokens.spacing.space2 }}>
+          <Text
+            testID="free-amount-error"
+            style={[
+              styles.errorText,
+              {
+                fontFamily: tokens.typography.families.medium,
+                color: tokens.colors.error,
+              },
+            ]}
+          >
+            {errorMessage}
+          </Text>
+          {needsPeySetup ? (
+            <AppButton
+              variant="outlined"
+              size="md"
+              leftIcon="sparkles"
+              label="Ir a configuración CoDi"
+              onPress={() => router.push('/setup-pey')}
+              testID="free-amount-setup-button"
+            />
+          ) : null}
+        </View>
       ) : null}
 
       <View style={[styles.keypadGrid, { gap: tokens.spacing.space2 + 2 }]}>

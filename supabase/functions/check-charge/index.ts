@@ -6,7 +6,12 @@ import {
   logStructured,
   withEdgeErrorHandling,
 } from '../_shared/errors.ts';
-import { PeyHttpError, RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
+import { resolveMerchantPeyApiAdapter } from '../_shared/merchantPey.ts';
+import {
+  defaultPeyAdapterFactory,
+  PeyHttpError,
+  type PeyAdapterFactory,
+} from '../_shared/pey.ts';
 import { reconcileSingleAwaitingCharge } from '../_shared/reconcileLogic.ts';
 import { chargeIdBodySchema } from '../_shared/schemas.ts';
 import {
@@ -19,7 +24,8 @@ import {
 export interface CheckChargeDeps {
   authenticate: AuthResolver;
   repo: EdgeRepository;
-  pey: PeyAdapter;
+  createPeyAdapter: PeyAdapterFactory;
+  getEncryptionKey?: () => string;
   minCheckIntervalSeconds?: number;
 }
 
@@ -68,12 +74,36 @@ export function createCheckChargeHandler(deps: CheckChargeDeps) {
 
     try {
       if (claimed.status === 'AWAITING_PAYMENT') {
-        const updated = await reconcileSingleAwaitingCharge(claimed, deps.repo, deps.pey);
+        let pey = deps.createPeyAdapter({});
+        if (claimed.pey_reference) {
+          const peyResolved = await resolveMerchantPeyApiAdapter({
+            req,
+            repo: deps.repo,
+            merchantId: user.userId,
+            createPeyAdapter: deps.createPeyAdapter,
+            encryptionKey: deps.getEncryptionKey?.(),
+          });
+          if (!peyResolved.ok) {
+            return peyResolved.response;
+          }
+          pey = peyResolved.pey;
+        }
+        const updated = await reconcileSingleAwaitingCharge(claimed, deps.repo, pey);
         return jsonResponse(req, 200, toChargeDto(updated));
       }
 
       if ((claimed.status === 'EXPIRED' || claimed.status === 'CANCELLED') && claimed.pey_reference) {
-        const tx = await deps.pey.getTransaction(claimed.pey_reference);
+        const peyResolved = await resolveMerchantPeyApiAdapter({
+          req,
+          repo: deps.repo,
+          merchantId: user.userId,
+          createPeyAdapter: deps.createPeyAdapter,
+          encryptionKey: deps.getEncryptionKey?.(),
+        });
+        if (!peyResolved.ok) {
+          return peyResolved.response;
+        }
+        const tx = await peyResolved.pey.getTransaction(claimed.pey_reference);
         if (tx.status === 'PAID') {
           if (tx.amountCents === null || tx.amountCents !== claimed.amount_cents) {
             logStructured('warn', 'check_charge.amount_mismatch', {
@@ -126,7 +156,7 @@ if (import.meta.main) {
   const handler = createCheckChargeHandler({
     authenticate: createSupabaseAuthResolver(adminClient),
     repo: createSupabaseEdgeRepository(adminClient),
-    pey: new RealPeyAdapter(),
+    createPeyAdapter: defaultPeyAdapterFactory,
   });
   Deno.serve(handler);
 }

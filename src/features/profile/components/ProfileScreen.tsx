@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ScreenContainer } from '@/components/layout';
 import {
@@ -27,12 +28,17 @@ import {
   type BankAccountRecord,
   type RegisterBankAccountInput,
 } from '@/features/profile/services/bankAccountService';
+import {
+  fetchPeyConfig,
+  type MerchantPeyStatus,
+} from '@/features/profile/services/peyConfigService';
 import { useAppTheme } from '@/hooks';
 import { useUiStore } from '@/stores';
 import type { BankAccountEntityType } from '@/types/database';
 
 export interface ProfileScreenProps {
   onBackPress?: () => void;
+  onOpenSetupWizardPress?: () => void;
   onLogoutPress: () => void | Promise<void>;
 }
 
@@ -60,10 +66,22 @@ function maskClabe(clabe: string): string {
 }
 
 const RFC_REGEX = /^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/;
+const CLABE_WEIGHTS = [3, 7, 1] as const;
+
+function isValidClabeChecksum(clabe: string): boolean {
+  if (!/^\d{18}$/.test(clabe)) return false;
+  let total = 0;
+  for (let i = 0; i < 17; i += 1) {
+    total += (Number(clabe[i]) * CLABE_WEIGHTS[i % 3]!) % 10;
+  }
+  const expected = (10 - (total % 10)) % 10;
+  return Number(clabe[17]) === expected;
+}
 
 function getPaymentMenuHint(
   bankAccount: BankAccountRecord | null | undefined,
-  legacyClabe: string | null
+  legacyClabe: string | null,
+  peyStatus?: MerchantPeyStatus | null
 ): string {
   if (bankAccount) {
     if (bankAccount.codiStatus === 'ACTIVE') {
@@ -73,6 +91,9 @@ function getPaymentMenuHint(
       return 'Requiere atención';
     }
     return 'En verificación';
+  }
+  if (peyStatus?.bankAccountMode === 'API_KEY_DEFAULT') {
+    return peyStatus.peyApiKeyConfigured ? 'Cuenta API Key Pey' : 'Configurar en asistente';
   }
   if (legacyClabe) {
     return 'Registrar en CoDi';
@@ -158,7 +179,11 @@ function ProfileMenuRow({
   );
 }
 
-export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps) {
+export function ProfileScreen({
+  onBackPress,
+  onOpenSetupWizardPress,
+  onLogoutPress,
+}: ProfileScreenProps) {
   const { tokens } = useAppTheme();
   const queryClient = useQueryClient();
   const authenticatedUser = useUiStore((state) => state.authenticatedUser);
@@ -177,6 +202,12 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
   const bankAccountQuery = useQuery({
     queryKey: paymentKeys.bankAccount(userId),
     queryFn: () => fetchBankAccount(userId),
+    enabled: Boolean(userId),
+  });
+
+  const peyConfigQuery = useQuery({
+    queryKey: paymentKeys.peyConfig(userId),
+    queryFn: fetchPeyConfig,
     enabled: Boolean(userId),
   });
 
@@ -205,6 +236,7 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     onSuccess: (saved) => {
       queryClient.setQueryData(paymentKeys.bankAccount(userId), saved);
       void queryClient.invalidateQueries({ queryKey: paymentKeys.merchant(userId) });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.peyConfig(userId) });
     },
   });
 
@@ -236,6 +268,7 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
 
   const merchant = merchantQuery.data;
   const bankAccount = bankAccountQuery.data;
+  const peyStatus = peyConfigQuery.data;
   const merchantName = merchant?.name ?? authenticatedUser?.displayName ?? 'Mi Negocio';
   const ownerName = merchant?.ownerName?.trim() || null;
   const phone = merchant?.phone?.trim() || null;
@@ -247,7 +280,26 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
 
   const displayTitle = ownerName ?? merchantName;
   const displaySubtitle = phone ?? email;
-  const paymentMenuHint = getPaymentMenuHint(bankAccount, merchant?.clabe?.trim() || null);
+  const paymentMenuHint = getPaymentMenuHint(
+    bankAccount,
+    merchant?.clabe?.trim() || null,
+    peyStatus
+  );
+  const completedStepsCount = peyStatus?.wizard.filter((s) => s.completed).length ?? 0;
+  const isPeyReady = Boolean(peyStatus?.readyForPayments && peyStatus?.codiEnabled);
+  const setupButtonLabel = isPeyReady
+    ? 'Administrar configuración CoDi'
+    : peyStatus?.connected
+      ? `Continuar configuración (${completedStepsCount}/6)`
+      : 'Iniciar configuración';
+
+  const handleOpenSetupWizard = () => {
+    if (onOpenSetupWizardPress) {
+      onOpenSetupWizardPress();
+    } else {
+      router.push('/setup-pey');
+    }
+  };
 
   const openDataSheet = () => {
     setSheetError(null);
@@ -330,6 +382,10 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
     const digits = clabeInput.replace(/\D/g, '');
     if (digits.length !== 18) {
       setSheetError('La cuenta CLABE debe tener exactamente 18 dígitos.');
+      return;
+    }
+    if (!isValidClabeChecksum(digits)) {
+      setSheetError('La cuenta CLABE de 18 dígitos no es válida (verifica el dígito final).');
       return;
     }
 
@@ -511,7 +567,64 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
           ) : null}
         </View>
 
-        <View style={[styles.menuList, { marginTop: tokens.spacing.space6 }]}>
+        <AppCard
+          variant={isPeyReady ? 'secondary' : 'selected'}
+          padding="md"
+          style={{ marginTop: tokens.spacing.space5, gap: tokens.spacing.space3 }}
+          testID="profile-pey-setup-card"
+        >
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                style={[
+                  styles.switchTitle,
+                  {
+                    fontFamily: tokens.typography.families.bold,
+                    color: tokens.colors.textPrimary,
+                  },
+                ]}
+              >
+                Configuración CoDi (Pey)
+              </Text>
+              <Text
+                style={[
+                  styles.switchSub,
+                  {
+                    fontFamily: tokens.typography.families.regular,
+                    color: tokens.colors.textSecondary,
+                  },
+                ]}
+              >
+                {isPeyReady
+                  ? 'API Key, Webhook único y cobros CoDi activos.'
+                  : 'Conecta tu cuenta de portal.pey.mx en 6 pasos guiados.'}
+              </Text>
+            </View>
+            <AppBadge
+              label={
+                isPeyReady
+                  ? 'CoDi Activo'
+                  : peyStatus?.connected
+                    ? `${completedStepsCount}/6 pasos`
+                    : 'Sin configurar'
+              }
+              variant={isPeyReady ? 'success' : peyStatus?.connected ? 'lavender' : 'warning'}
+              icon={isPeyReady ? 'circle-check' : 'key-round'}
+              testID="profile-pey-status-badge"
+            />
+          </View>
+
+          <AppButton
+            variant={isPeyReady ? 'outlined' : 'primary'}
+            size="md"
+            leftIcon="sparkles"
+            label={setupButtonLabel}
+            onPress={handleOpenSetupWizard}
+            testID="profile-start-setup-button"
+          />
+        </AppCard>
+
+        <View style={[styles.menuList, { marginTop: tokens.spacing.space5 }]}>
           <ProfileMenuRow
             icon="user-round"
             label="Mis datos"
@@ -656,6 +769,38 @@ export function ProfileScreen({ onBackPress, onLogoutPress }: ProfileScreenProps
       >
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <View style={{ gap: tokens.spacing.space4 }}>
+            {peyStatus && !peyStatus.peyApiKeyConfigured ? (
+              <AppCard
+                variant="selected"
+                padding="md"
+                style={{ gap: tokens.spacing.space2 }}
+                testID="profile-bank-requires-setup-card"
+              >
+                <AppBadge label="Paso previo requerido" variant="warning" icon="key-round" />
+                <Text
+                  style={[
+                    styles.helpItemText,
+                    {
+                      fontFamily: tokens.typography.families.regular,
+                      color: tokens.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  Primero guarda tu API Key de Pey en el asistente de configuración para poder
+                  registrar una CLABE dedicada.
+                </Text>
+                <AppButton
+                  variant="primary"
+                  size="md"
+                  label="Iniciar configuración"
+                  onPress={() => {
+                    setActiveSheet(null);
+                    handleOpenSetupWizard();
+                  }}
+                />
+              </AppCard>
+            ) : null}
+
             {bankAccount ? (
               <AppCard
                 variant="secondary"

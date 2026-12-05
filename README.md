@@ -70,7 +70,7 @@ Cada persona recibe su propio QR CoDi y la app muestra en vivo cuánto falta por
 - **Inicio (`/(tabs)`):** ves cuánto vendiste hoy, accesos rápidos para cobrar y tus últimos movimientos.
 - **Movimientos (`/(tabs)/activity`):** historial completo de tus cobros con filtros por estado.
 - **Reportes (`/reports`):** gráficas de ventas y resumen por rango de fechas para saber cómo va tu negocio.
-- **Mi perfil (`/(tabs)/profile`):** editas los datos de tu negocio, registras tu **Cuenta CLABE de 18 dígitos** y banco, y activas o desactivas sonidos y notificaciones.
+- **Mi perfil (`/(tabs)/profile`):** editas los datos de tu negocio, inicias el **Asistente de configuración Pey (6 pasos)** para conectar tu API Key y Webhook único, registras una CLABE dedicada opcional y activas o desactivas sonidos y notificaciones.
 
 ---
 
@@ -105,7 +105,7 @@ Aunque NemiPay es muy fácil de usar por fuera, por dentro tiene candados estric
 - **Webhooks con firma criptográfica:** cada notificación de pago que llega a `pey-webhook` se valida con el estándar **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Si la firma no coincide, se rechaza.
 - **Sin cobros duplicados (Idempotencia):** cada evento recibido se registra en `public.webhook_events` y las transiciones de estado pasan por funciones SQL controladas (`apply_charge_transition`).
 - **Cada comercio solo ve lo suyo (RLS):** la base de datos usa **Row Level Security (RLS)** en todas las tablas y en las carpetas de fotos (`product-images/<tu-id>/...`). Ningún usuario puede ver ni modificar productos, ventas o datos bancarios de otro comercio.
-- **Secretos fuera del celular:** las llaves privadas (`PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`) viven únicamente en el servidor de Supabase. Nunca se incluyen en el código que descarga el usuario.
+- **Secretos fuera del celular (BYOK cifrado):** cada comercio conecta su propia API Key y `whsec_` en **Perfil → Iniciar configuración** (`/setup-pey`), y el backend los cifra en reposo con **AES-256-GCM** (`PEY_CREDENTIALS_ENCRYPTION_KEY`) dentro de `public.merchant_pey_secrets` (accesible solo con `service_role`). Además, cada comercio recibe una URL de webhook exclusiva (`.../pey-webhook/wh_<token>`) con aislamiento cross-tenant.
 - **Límites y expiración:** los cobros tienen un monto máximo configurable (por defecto `$99,999.00 MXN`) y caducan automáticamente si no se pagan a tiempo.
 
 ---
@@ -123,6 +123,7 @@ app/                                    # Pantallas y rutas (Expo Router)
 ├── index.tsx                           # Redirección inicial según sesión
 ├── cobrar.tsx                          # Cobro rápido por monto libre (/cobrar)
 ├── reports.tsx                         # Reportes y gráficas de ventas (/reports)
+├── setup-pey.tsx                       # Asistente guiado de 6 pasos para Pey BYOK (/setup-pey)
 ├── bill/[billId].tsx                   # Cuentas compartidas / dividir cuenta
 ├── collect/index.tsx                   # QR CoDi en vivo, temporizador y comprobante
 ├── (auth)/                             # Bienvenida, inicio de sesión y registro
@@ -144,7 +145,7 @@ src/
 
 supabase/
 ├── config.toml                         # Configuración local de Supabase y Edge Functions
-├── migrations/                         # 8 migraciones SQL (tablas, RLS, Realtime, cron, POS, CLABE, splits)
+├── migrations/                         # Migraciones SQL (tablas, RLS, Realtime, cron, POS, CLABE, splits, BYOK)
 ├── functions/                          # Edge Functions en Deno:
 │   ├── create-charge/                  # Crea cobro CoDi (monto libre o carrito POS)
 │   ├── check-charge/                   # Consulta el estado actual de un cobro en Pey
@@ -152,9 +153,11 @@ supabase/
 │   ├── create-bill/                    # Crea una cuenta compartida (split)
 │   ├── create-share-charge/            # Genera QR CoDi para una parte de la cuenta
 │   ├── cancel-bill/                    # Cancela una cuenta compartida
-│   ├── pey-webhook/                    # Recibe y verifica webhooks firmados de Pey
+│   ├── manage-bank-account/            # Registra/sincroniza CLABE dedicada en Pey
+│   ├── manage-pey-config/              # Asistente BYOK de 6 pasos, webhook único y prueba real
+│   ├── pey-webhook/                    # Recibe y verifica webhooks firmados de Pey por comercio
 │   ├── reconcile-charges/              # Reconcilia cobros pendientes en segundo plano
-│   └── _shared/                        # Validación Zod, CORS, cliente Pey y modo prueba (peyFake)
+│   └── _shared/                        # Validación Zod, CORS, crypto AES-GCM, cliente Pey y peyFake
 └── tests/                              # Pruebas SQL (pgTAP) de RLS y reglas de negocio
 
 scripts/
@@ -171,7 +174,7 @@ Antes de empezar, asegúrate de tener:
 
 1. **Node.js** `>= 20` y **npm** `>= 10`.
 2. Una cuenta gratuita en **[Supabase](https://supabase.com)** (con un proyecto creado).
-3. Credenciales de API en **[Pey](https://pey.build)** (`PEY_API_KEY` y `PEY_WEBHOOK_SECRET`). *(Si solo quieres probar en desarrollo sin llaves reales, la app incluye un simulador interno en `_shared/peyFake.ts`).*
+3. Una cuenta en **[Pey](https://pey.build)** (`portal.pey.mx`) para generar tu API Key y tu Webhook Secret (`whsec_...`) desde el asistente de 6 pasos dentro de la app.
 4. En tu celular: la app **Expo Go** (disponible en Play Store y App Store) para probar sin cables ni compilación pesada.
 5. *(Opcional)* **Docker Desktop** y **Deno** si quieres correr la base de datos o las pruebas de funciones en tu propia computadora.
 
@@ -245,14 +248,13 @@ Esto crea automáticamente las tablas de comercios, categorías, productos, cobr
 
 ### Paso 4: Configurar secretos y subir las Edge Functions
 
-Guarda las llaves privadas en el servidor de Supabase:
+Guarda las llaves maestras del servidor en Supabase (la `API Key` y el `whsec_` de cada comercio ya **no** son globales; cada usuario los configura desde la app en **Perfil → Iniciar configuración**):
 
 ```bash
 npx supabase secrets set \
   APP_ENV=production \
-  PEY_API_KEY=<tu-api-key-de-pey> \
   PEY_BASE_URL=https://api.pey.mx \
-  PEY_WEBHOOK_SECRET=<tu-whsec-de-pey> \
+  PEY_CREDENTIALS_ENCRYPTION_KEY=<clave-maestra-aleatoria-larga> \
   ALLOWED_ORIGINS=http://localhost:8081,https://tu-dominio-web.com \
   MAX_CHARGE_CENTS=9999900 \
   CHARGE_TTL_SECONDS=600 \
@@ -261,7 +263,7 @@ npx supabase secrets set \
   CRON_SECRET=<secreto-aleatorio-largo>
 ```
 
-> Si vas a probar en modo desarrollo sin `PEY_API_KEY`, usa `APP_ENV=development`.
+> `PEY_CREDENTIALS_ENCRYPTION_KEY` cifra con AES-256-GCM las credenciales Pey de cada comercio en `public.merchant_pey_secrets`.
 
 Ahora despliega todas las Edge Functions a Supabase:
 
@@ -269,12 +271,15 @@ Ahora despliega todas las Edge Functions a Supabase:
 npx supabase functions deploy
 ```
 
-#### Conectar el Webhook de Pey y el reloj automático (Cron)
+#### Conectar el Webhook único por comercio y el reloj automático (Cron)
 
-1. En tu panel de **Pey (`pey.build`)**, registra esta URL como Webhook para recibir avisos de pago:
-   ```text
-   https://<tu-project-ref>.supabase.co/functions/v1/pey-webhook
-   ```
+1. Dentro de la app (incluyendo la cuenta demo), entra a **Perfil → Iniciar configuración** y sigue los **6 pasos**:
+   - **Paso 1:** Bienvenida y verificación de moneda `MXN`.
+   - **Paso 2:** Genera tu URL única de Webhook (`https://<tu-project-ref>.supabase.co/functions/v1/pey-webhook/wh_<token>`).
+   - **Paso 3:** Pega tu **API Key** de `portal.pey.mx` y elige si cobrarás con la cuenta vinculada a tu API Key o con una CLABE dedicada.
+   - **Paso 4:** Copia tu URL única, regístrala en `portal.pey.mx → Desarrollador → Webhooks` y pega tu secreto `whsec_...`.
+   - **Paso 5:** Ejecuta la prueba real de conexión con Pey.
+   - **Paso 6:** Activa los cobros CoDi en la app.
 2. En **Supabase Dashboard → SQL Editor**, guarda en Vault la URL y el secreto para la reconciliación automática:
    ```sql
    select vault.create_secret(

@@ -1,4 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
+import { encryptSecret } from '../_shared/crypto.ts';
 import { PeyHttpError } from '../_shared/pey.ts';
 import { FakePeyAdapter } from '../_shared/peyFake.ts';
 import type { ChargeRow } from '../_shared/supabaseAdmin.ts';
@@ -7,6 +8,20 @@ import { createReconcileChargesHandler } from '../reconcile-charges/index.ts';
 import { InMemoryEdgeRepository } from './inMemoryRepo.ts';
 
 const MERCHANT_A = '11111111-1111-1111-1111-111111111111';
+const TEST_ENCRYPTION_KEY = 'test-master-encryption-key-32bytes';
+
+async function seedMerchantApiKey(repo: InMemoryEdgeRepository, merchantId = MERCHANT_A) {
+  await repo.upsertMerchantPeyConfig(merchantId, {
+    pey_api_key_configured: true,
+    pey_webhook_secret_configured: true,
+    pey_connectivity_ok: true,
+    codi_enabled: true,
+    onboarding_step: 6,
+  });
+  await repo.upsertMerchantPeySecrets(merchantId, {
+    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY),
+  });
+}
 
 function seedAwaiting(repo: InMemoryEdgeRepository, overrides: Partial<ChargeRow> = {}): ChargeRow {
   const row: ChargeRow = {
@@ -37,13 +52,15 @@ function seedAwaiting(repo: InMemoryEdgeRepository, overrides: Partial<ChargeRow
 
 Deno.test('check-charge respeta el intervalo mínimo de 10 s entre consultas a Pey', async () => {
   const repo = new InMemoryEdgeRepository();
+  await seedMerchantApiKey(repo);
   const pey = new FakePeyAdapter();
   const charge = seedAwaiting(repo);
 
   const handler = createCheckChargeHandler({
     authenticate: async () => ({ userId: MERCHANT_A, email: 'a@nemipay.test' }),
     repo,
-    pey,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
     minCheckIntervalSeconds: 10,
   });
 
@@ -73,10 +90,12 @@ Deno.test(
   'reconcile-charges rechaza peticiones sin x-cron-secret válido y reconcilia pendientes/expirados',
   async () => {
     const repo = new InMemoryEdgeRepository();
+    await seedMerchantApiKey(repo);
     const pey = new FakePeyAdapter();
     const handler = createReconcileChargesHandler({
       repo,
-      pey,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
       getCronSecret: () => 'super-cron-secret',
     });
 
@@ -121,10 +140,12 @@ Deno.test(
   'reconcile-charges valida monto en CREATING (fail-closed) y respeta lease de concurrencia',
   async () => {
     const repo = new InMemoryEdgeRepository();
+    await seedMerchantApiKey(repo);
     const pey = new FakePeyAdapter();
     const handler = createReconcileChargesHandler({
       repo,
-      pey,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
       getCronSecret: () => 'super-cron-secret',
     });
 
@@ -170,6 +191,7 @@ Deno.test(
   'check-charge marca UNDER_REVIEW ante discrepancia en EXPIRED y devuelve 502 controlado si Pey falla',
   async () => {
     const repo = new InMemoryEdgeRepository();
+    await seedMerchantApiKey(repo);
     const pey = new FakePeyAdapter();
 
     const expiredPaidBad = seedAwaiting(repo, {
@@ -189,7 +211,8 @@ Deno.test(
     const handler = createCheckChargeHandler({
       authenticate: async () => ({ userId: MERCHANT_A, email: 'a@nemipay.test' }),
       repo,
-      pey,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
       minCheckIntervalSeconds: 0,
     });
 

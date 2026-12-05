@@ -16,6 +16,8 @@ export interface ShareSlideProps {
   qrSize: number;
   isGenerating: boolean;
   errorMessage?: string | null;
+  needsPeySetup?: boolean;
+  onOpenSetup?: () => void;
   onRegenerateExpired: (participantId: string) => void;
   onRetryShare: (participantId: string) => void;
 }
@@ -42,6 +44,8 @@ export function ShareSlide({
   qrSize,
   isGenerating,
   errorMessage,
+  needsPeySetup = false,
+  onOpenSetup,
   onRegenerateExpired,
   onRetryShare,
 }: ShareSlideProps) {
@@ -422,8 +426,18 @@ export function ShareSlide({
               >
                 {errorMessage}
               </Text>
+              {needsPeySetup && onOpenSetup ? (
+                <AppButton
+                  variant="primary"
+                  size="md"
+                  leftIcon="sparkles"
+                  label="Ir a configuración CoDi"
+                  onPress={onOpenSetup}
+                  testID={`share-setup-button-${participant.id}`}
+                />
+              ) : null}
               <AppButton
-                variant="primary"
+                variant={needsPeySetup ? 'outlined' : 'primary'}
                 size="md"
                 label="Reintentar"
                 loading={isGenerating}
@@ -472,6 +486,8 @@ export interface FreeContributionSlideProps {
   availableCents: number;
   isSubmitting: boolean;
   errorMessage?: string | null;
+  needsPeySetup?: boolean;
+  onOpenSetup?: () => void;
   onSubmit: (amountCents: number, label: string) => boolean | void | Promise<boolean | void>;
 }
 
@@ -480,6 +496,8 @@ export function FreeContributionSlide({
   availableCents,
   isSubmitting,
   errorMessage,
+  needsPeySetup = false,
+  onOpenSetup,
   onSubmit,
 }: FreeContributionSlideProps) {
   const { tokens } = useAppTheme();
@@ -608,14 +626,26 @@ export function FreeContributionSlide({
             </Pressable>
 
             {errorMessage ? (
-              <Text
-                style={[
-                  styles.errorText,
-                  { fontFamily: tokens.typography.families.medium, color: tokens.colors.error },
-                ]}
-              >
-                {errorMessage}
-              </Text>
+              <View style={{ gap: tokens.spacing.space2 }}>
+                <Text
+                  style={[
+                    styles.errorText,
+                    { fontFamily: tokens.typography.families.medium, color: tokens.colors.error },
+                  ]}
+                >
+                  {errorMessage}
+                </Text>
+                {needsPeySetup && onOpenSetup ? (
+                  <AppButton
+                    variant="outlined"
+                    size="md"
+                    leftIcon="sparkles"
+                    label="Ir a configuración CoDi"
+                    onPress={onOpenSetup}
+                    testID="free-share-setup-button"
+                  />
+                ) : null}
+              </View>
             ) : null}
 
             <AppButton

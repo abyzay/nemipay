@@ -3,6 +3,7 @@ import {
   type CreateQrChargeResult,
   type PeyAdapter,
   type PeyBankAccountStatusResult,
+  type PeyConnectivityResult,
   PeyHttpError,
   type PeyTransactionStatusResult,
   type RegisterBankAccountInput,
@@ -29,6 +30,8 @@ export class FakePeyAdapter implements PeyAdapter {
   public getCalls = 0;
   public registerBankCalls = 0;
   public getBankCalls = 0;
+  public connectivityOk = true;
+  public connectivityMessage = 'Conexión verificada con Pey CoDi API.';
 
   constructor(webhookSecret = 'whsec_dGVzdC1zZWNyZXQtMzItYnl0ZXMtbG9uZy0xMjM0NTY=') {
     if (Deno.env.get('APP_ENV') === 'production') {
@@ -91,6 +94,7 @@ export class FakePeyAdapter implements PeyAdapter {
       webhookId,
       type: parsed.type,
       chargeId: parsed.metadata?.externalMetadata?.chargeId ?? null,
+      merchantId: parsed.metadata?.externalMetadata?.merchantId ?? null,
       peyReference: parsed.codiQrId ?? null,
       transactionId: parsed.transactionId ?? null,
       amountCents: parsed.amount !== undefined ? pesosToCents(parsed.amount) : null,
@@ -137,5 +141,12 @@ export class FakePeyAdapter implements PeyAdapter {
         errorMessage: null,
       }
     );
+  }
+
+  async checkConnectivity(): Promise<PeyConnectivityResult> {
+    return {
+      ok: this.connectivityOk,
+      message: this.connectivityMessage,
+    };
   }
 }

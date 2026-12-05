@@ -1,12 +1,18 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
+import { validateClabeChecksum } from '../_shared/crypto.ts';
 import {
   errorResponse,
   jsonResponse,
   logStructured,
   withEdgeErrorHandling,
 } from '../_shared/errors.ts';
-import { PeyHttpError, RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
+import { resolveMerchantPeyApiAdapter } from '../_shared/merchantPey.ts';
+import {
+  defaultPeyAdapterFactory,
+  PeyHttpError,
+  type PeyAdapterFactory,
+} from '../_shared/pey.ts';
 import { registerBankAccountBodySchema } from '../_shared/schemas.ts';
 import {
   createSupabaseAdminClient,
@@ -18,7 +24,8 @@ import {
 export interface ManageBankAccountDeps {
   authenticate: AuthResolver;
   repo: EdgeRepository;
-  pey: PeyAdapter;
+  createPeyAdapter: PeyAdapterFactory;
+  getEncryptionKey?: () => string;
   getRegisterLimitPerHour?: () => number;
   getSyncLimitPerMinute?: () => number;
 }
@@ -67,8 +74,19 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
           );
         }
 
+        const peyResolved = await resolveMerchantPeyApiAdapter({
+          req,
+          repo: deps.repo,
+          merchantId: user.userId,
+          createPeyAdapter: deps.createPeyAdapter,
+          encryptionKey: deps.getEncryptionKey?.(),
+        });
+        if (!peyResolved.ok) {
+          return peyResolved.response;
+        }
+
         try {
-          const remote = await deps.pey.getBankAccount(current.pey_bank_account_id);
+          const remote = await peyResolved.pey.getBankAccount(current.pey_bank_account_id);
           const updated =
             (await deps.repo.updateBankAccountStatusByPeyId({
               peyBankAccountId: remote.peyBankAccountId,
@@ -121,6 +139,27 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
         );
       }
 
+      const input = parsed.data;
+      if (!validateClabeChecksum(input.clabe)) {
+        return errorResponse(
+          req,
+          400,
+          'INVALID_CLABE',
+          'La cuenta CLABE de 18 dígitos no es válida (dígito verificador incorrecto).'
+        );
+      }
+
+      const peyResolved = await resolveMerchantPeyApiAdapter({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+        createPeyAdapter: deps.createPeyAdapter,
+        encryptionKey: deps.getEncryptionKey?.(),
+      });
+      if (!peyResolved.ok) {
+        return peyResolved.response;
+      }
+
       const registerLimit = deps.getRegisterLimitPerHour?.() ?? 5;
       const allowed = await deps.repo.consumeRateLimit(
         user.userId,
@@ -137,11 +176,10 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
         );
       }
 
-      const input = parsed.data;
       const alias = input.alias ?? input.bankName ?? `Cuenta ••••${input.clabe.slice(-4)}`;
 
       try {
-        const registered = await deps.pey.registerBankAccount({
+        const registered = await peyResolved.pey.registerBankAccount({
           alias,
           name: input.legalName,
           clabe: input.clabe,
@@ -160,6 +198,10 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
           taxId: input.taxId ?? null,
           codiStatus: registered.codiStatus,
           errorMessage: null,
+        });
+
+        await deps.repo.upsertMerchantPeyConfig(user.userId, {
+          bank_account_mode: 'REGISTERED_BANK_ACCOUNT',
         });
 
         logStructured('info', 'bank_account.registered', {
@@ -203,7 +245,7 @@ if (import.meta.main) {
   const handler = createManageBankAccountHandler({
     authenticate: createSupabaseAuthResolver(adminClient),
     repo: createSupabaseEdgeRepository(adminClient),
-    pey: new RealPeyAdapter(),
+    createPeyAdapter: defaultPeyAdapterFactory,
   });
   Deno.serve(handler);
 }

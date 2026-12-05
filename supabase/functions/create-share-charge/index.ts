@@ -1,12 +1,10 @@
 import { createSupabaseAuthResolver, type AuthResolver } from '../_shared/auth.ts';
-import {
-  requestPeyQrForCharge,
-  resolveMerchantBankAccountForCharge,
-} from '../_shared/chargeFlow.ts';
+import { requestPeyQrForCharge } from '../_shared/chargeFlow.ts';
 import { handleCorsPreflight } from '../_shared/cors.ts';
 import { errorResponse, jsonResponse, withEdgeErrorHandling } from '../_shared/errors.ts';
+import { resolveMerchantPeyForCharge } from '../_shared/merchantPey.ts';
 import { sha256Hex } from '../_shared/money.ts';
-import { RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
+import { defaultPeyAdapterFactory, type PeyAdapterFactory } from '../_shared/pey.ts';
 import { createShareChargeBodySchema, uuidSchema } from '../_shared/schemas.ts';
 import {
   createSupabaseAdminClient,
@@ -19,7 +17,8 @@ import {
 export interface CreateShareChargeDeps {
   authenticate: AuthResolver;
   repo: EdgeRepository;
-  pey: PeyAdapter;
+  createPeyAdapter: PeyAdapterFactory;
+  getEncryptionKey?: () => string;
   getChargeTtlSeconds?: () => number;
   getMaxLiveShares?: () => number;
   getRateLimitPerMinute?: () => number;
@@ -78,12 +77,14 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
     }
 
     const rateLimitPerMinute = deps.getRateLimitPerMinute?.() ?? 40;
-    const [allowedByRate, bankResolved] = await Promise.all([
+    const [allowedByRate, peyResolved] = await Promise.all([
       deps.repo.consumeRateLimit(user.userId, 'create_share_charge', rateLimitPerMinute, 60),
-      resolveMerchantBankAccountForCharge({
+      resolveMerchantPeyForCharge({
         req,
         repo: deps.repo,
         merchantId: user.userId,
+        createPeyAdapter: deps.createPeyAdapter,
+        encryptionKey: deps.getEncryptionKey?.(),
       }),
     ]);
     if (!allowedByRate) {
@@ -94,8 +95,8 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
         'Demasiadas solicitudes de QR en el último minuto. Espera unos segundos.'
       );
     }
-    if (!bankResolved.ok) {
-      return bankResolved.response;
+    if (!peyResolved.ok) {
+      return peyResolved.response;
     }
 
     const payload = bodyParsed.data;
@@ -202,10 +203,10 @@ export function createShareChargeHandler(deps: CreateShareChargeDeps) {
     const qrFlow = await requestPeyQrForCharge({
       req,
       repo: deps.repo,
-      pey: deps.pey,
+      pey: peyResolved.pey,
       charge: reserved.charge,
       merchantId: user.userId,
-      bankAccountId: bankResolved.bankAccountId,
+      bankAccountId: peyResolved.bankAccountId,
     });
     if (!qrFlow.ok) {
       return qrFlow.response;
@@ -220,7 +221,7 @@ if (import.meta.main) {
   const handler = createShareChargeHandler({
     authenticate: createSupabaseAuthResolver(adminClient),
     repo: createSupabaseEdgeRepository(adminClient),
-    pey: new RealPeyAdapter(),
+    createPeyAdapter: defaultPeyAdapterFactory,
   });
   Deno.serve(handler);
 }

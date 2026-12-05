@@ -1,5 +1,9 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import type { BankAccountCodiStatus, BankAccountEntityType } from './schemas.ts';
+import type {
+  BankAccountCodiStatus,
+  BankAccountEntityType,
+  BankAccountMode,
+} from './schemas.ts';
 
 export type ChargeStatus =
   | 'CREATING'
@@ -133,6 +137,150 @@ export interface BankAccountDto {
   activatedAt: string | null;
 }
 
+export interface MerchantPeyConfigRow {
+  merchant_id: string;
+  webhook_token_hash: string | null;
+  webhook_url: string | null;
+  bank_account_mode: BankAccountMode;
+  pey_api_key_configured: boolean;
+  pey_webhook_secret_configured: boolean;
+  pey_connectivity_ok: boolean;
+  pey_connectivity_message: string | null;
+  pey_connectivity_checked_at: string | null;
+  codi_enabled: boolean;
+  onboarding_step: number;
+  last_webhook_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MerchantPeySecretsRow {
+  merchant_id: string;
+  pey_api_key_enc: string | null;
+  pey_webhook_secret_enc: string | null;
+  updated_at: string;
+}
+
+export interface PeyWizardStepDto {
+  id: number;
+  title: string;
+  completed: boolean;
+  detail: string;
+}
+
+export interface MerchantPeyStatusDto {
+  connected: boolean;
+  merchantName: string | null;
+  webhookUrl: string | null;
+  bankAccountMode: BankAccountMode;
+  peyApiKeyConfigured: boolean;
+  peyWebhookSecretConfigured: boolean;
+  peyConnectivityOk: boolean;
+  peyConnectivityMessage: string | null;
+  peyConnectivityCheckedAt: string | null;
+  codiEnabled: boolean;
+  onboardingStep: number;
+  lastWebhookAt: string | null;
+  bankAccount: BankAccountDto | null;
+  bankAccountReady: boolean;
+  readyForPayments: boolean;
+  wizard: PeyWizardStepDto[];
+}
+
+export function buildMerchantPeyStatusDto(
+  config: MerchantPeyConfigRow | null,
+  bankAccount: MerchantBankAccountRow | null,
+  merchantName: string | null
+): MerchantPeyStatusDto {
+  const connected = Boolean(config?.webhook_url);
+  const bankAccountMode: BankAccountMode = config?.bank_account_mode ?? 'API_KEY_DEFAULT';
+  const peyApiKeyConfigured = Boolean(config?.pey_api_key_configured);
+  const peyWebhookSecretConfigured = Boolean(config?.pey_webhook_secret_configured);
+  const peyConnectivityOk = Boolean(config?.pey_connectivity_ok);
+  const codiEnabled = Boolean(config?.codi_enabled);
+  const onboardingStep = config?.onboarding_step ?? 1;
+  const bankDto = bankAccount ? toBankAccountDto(bankAccount) : null;
+  const bankAccountReady =
+    bankAccountMode === 'API_KEY_DEFAULT' || bankDto?.codiStatus === 'ACTIVE';
+  const readyForPayments = Boolean(
+    connected &&
+      peyApiKeyConfigured &&
+      peyWebhookSecretConfigured &&
+      peyConnectivityOk &&
+      bankAccountReady
+  );
+
+  const step1Done = connected || onboardingStep >= 2;
+  const step2Done = connected;
+  const step3Done = peyApiKeyConfigured;
+  const step4Done = peyWebhookSecretConfigured;
+  const step5Done = peyConnectivityOk && bankAccountReady;
+  const step6Done = readyForPayments && codiEnabled;
+
+  return {
+    connected,
+    merchantName,
+    webhookUrl: config?.webhook_url ?? null,
+    bankAccountMode,
+    peyApiKeyConfigured,
+    peyWebhookSecretConfigured,
+    peyConnectivityOk,
+    peyConnectivityMessage: config?.pey_connectivity_message ?? null,
+    peyConnectivityCheckedAt: config?.pey_connectivity_checked_at ?? null,
+    codiEnabled,
+    onboardingStep,
+    lastWebhookAt: config?.last_webhook_at ?? null,
+    bankAccount: bankDto,
+    bankAccountReady,
+    readyForPayments,
+    wizard: [
+      {
+        id: 1,
+        title: 'Bienvenida',
+        completed: step1Done,
+        detail: step1Done
+          ? 'Negocio y moneda MXN verificados'
+          : 'Revisa los datos de tu negocio en MXN',
+      },
+      {
+        id: 2,
+        title: 'Conectar comercio',
+        completed: step2Done,
+        detail: step2Done ? 'URL única de Webhook generada' : 'Genera tu enlace único en NemiPay',
+      },
+      {
+        id: 3,
+        title: 'Credenciales Pey',
+        completed: step3Done,
+        detail: step3Done
+          ? 'API Key cifrada en el servidor'
+          : 'Ingresa tu API Key de portal.pey.mx',
+      },
+      {
+        id: 4,
+        title: 'Webhooks',
+        completed: step4Done,
+        detail: step4Done ? 'whsec_ configurado' : 'Registra tu Webhook en portal.pey.mx',
+      },
+      {
+        id: 5,
+        title: 'Verificar conexión',
+        completed: step5Done,
+        detail: step5Done
+          ? 'Conexión real verificada con Pey'
+          : !peyConnectivityOk
+            ? 'Prueba tu API Key en vivo'
+            : 'Activa tu cuenta CLABE en CoDi',
+      },
+      {
+        id: 6,
+        title: 'Activar cobros CoDi',
+        completed: step6Done,
+        detail: step6Done ? 'Listo para cobrar con QR CoDi' : 'Habilita los cobros en la app',
+      },
+    ],
+  };
+}
 export function toBankAccountDto(row: MerchantBankAccountRow): BankAccountDto {
   return {
     peyBankAccountId: row.pey_bank_account_id,
@@ -251,6 +399,7 @@ export interface EdgeRepository {
     webhookId: string;
     type: string | null;
     payload: unknown;
+    merchantId?: string | null;
   }): Promise<{ claimed: boolean; eventId: string | null }>;
   markWebhookProcessed(webhookId: string, error?: string | null): Promise<void>;
   acquireReconcileLease(name: string, ttlSeconds: number): Promise<boolean>;
@@ -298,7 +447,28 @@ export interface EdgeRepository {
     peyBankAccountId: string;
     codiStatus: BankAccountCodiStatus;
     errorMessage?: string | null;
+    merchantId?: string;
   }): Promise<MerchantBankAccountRow | null>;
+  getMerchantName(merchantId: string): Promise<string | null>;
+  updateMerchantName(merchantId: string, name: string): Promise<void>;
+  getMerchantPeyConfig(merchantId: string): Promise<MerchantPeyConfigRow | null>;
+  findMerchantPeyConfigByWebhookTokenHash(
+    tokenHash: string
+  ): Promise<MerchantPeyConfigRow | null>;
+  upsertMerchantPeyConfig(
+    merchantId: string,
+    patch: Partial<
+      Omit<MerchantPeyConfigRow, 'merchant_id' | 'created_at' | 'updated_at'>
+    >
+  ): Promise<MerchantPeyConfigRow>;
+  getMerchantPeySecrets(merchantId: string): Promise<MerchantPeySecretsRow | null>;
+  upsertMerchantPeySecrets(
+    merchantId: string,
+    patch: {
+      pey_api_key_enc?: string | null;
+      pey_webhook_secret_enc?: string | null;
+    }
+  ): Promise<MerchantPeySecretsRow>;
 }
 
 export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeRepository {
@@ -426,6 +596,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         p_webhook_id: input.webhookId,
         p_type: input.type,
         p_payload: input.payload,
+        p_merchant_id: input.merchantId ?? null,
       });
       if (error) throw new Error(error.message);
       const res = data as { claimed?: boolean; event_id?: string | null } | null;
@@ -594,16 +765,109 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         patch.activated_at = new Date().toISOString();
       }
 
-      const { data, error } = await client
+      let query = client
         .from('merchant_bank_accounts')
         .update(patch)
-        .eq('pey_bank_account_id', input.peyBankAccountId)
+        .eq('pey_bank_account_id', input.peyBankAccountId);
+
+      if (input.merchantId) {
+        query = query.eq('merchant_id', input.merchantId);
+      }
+
+      const { data, error } = await query
         .select(
           'merchant_id, pey_bank_account_id, alias, legal_name, clabe, bank_name, entity_type, tax_id, codi_status, error_message, registered_at, activated_at, updated_at'
         )
         .maybeSingle();
       if (error) throw new Error(error.message);
       return (data as MerchantBankAccountRow | null) ?? null;
+    },
+
+    async getMerchantName(merchantId) {
+      const { data, error } = await client
+        .from('merchants')
+        .select('name')
+        .eq('id', merchantId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      const row = data as { name?: string | null } | null;
+      return row?.name ?? null;
+    },
+
+    async updateMerchantName(merchantId, name) {
+      const { error } = await client
+        .from('merchants')
+        .update({ name })
+        .eq('id', merchantId);
+      if (error) throw new Error(error.message);
+    },
+
+    async getMerchantPeyConfig(merchantId) {
+      const { data, error } = await client
+        .from('merchant_pey_configs')
+        .select(
+          'merchant_id, webhook_token_hash, webhook_url, bank_account_mode, pey_api_key_configured, pey_webhook_secret_configured, pey_connectivity_ok, pey_connectivity_message, pey_connectivity_checked_at, codi_enabled, onboarding_step, last_webhook_at, created_at, updated_at'
+        )
+        .eq('merchant_id', merchantId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as MerchantPeyConfigRow | null) ?? null;
+    },
+
+    async findMerchantPeyConfigByWebhookTokenHash(tokenHash) {
+      const { data, error } = await client
+        .from('merchant_pey_configs')
+        .select(
+          'merchant_id, webhook_token_hash, webhook_url, bank_account_mode, pey_api_key_configured, pey_webhook_secret_configured, pey_connectivity_ok, pey_connectivity_message, pey_connectivity_checked_at, codi_enabled, onboarding_step, last_webhook_at, created_at, updated_at'
+        )
+        .eq('webhook_token_hash', tokenHash)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as MerchantPeyConfigRow | null) ?? null;
+    },
+
+    async upsertMerchantPeyConfig(merchantId, patch) {
+      const { data, error } = await client
+        .from('merchant_pey_configs')
+        .upsert(
+          {
+            merchant_id: merchantId,
+            ...patch,
+          },
+          { onConflict: 'merchant_id' }
+        )
+        .select(
+          'merchant_id, webhook_token_hash, webhook_url, bank_account_mode, pey_api_key_configured, pey_webhook_secret_configured, pey_connectivity_ok, pey_connectivity_message, pey_connectivity_checked_at, codi_enabled, onboarding_step, last_webhook_at, created_at, updated_at'
+        )
+        .single();
+      if (error) throw new Error(error.message);
+      return data as MerchantPeyConfigRow;
+    },
+
+    async getMerchantPeySecrets(merchantId) {
+      const { data, error } = await client
+        .from('merchant_pey_secrets')
+        .select('merchant_id, pey_api_key_enc, pey_webhook_secret_enc, updated_at')
+        .eq('merchant_id', merchantId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as MerchantPeySecretsRow | null) ?? null;
+    },
+
+    async upsertMerchantPeySecrets(merchantId, patch) {
+      const { data, error } = await client
+        .from('merchant_pey_secrets')
+        .upsert(
+          {
+            merchant_id: merchantId,
+            ...patch,
+          },
+          { onConflict: 'merchant_id' }
+        )
+        .select('merchant_id, pey_api_key_enc, pey_webhook_secret_enc, updated_at')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as MerchantPeySecretsRow;
     },
   };
 }

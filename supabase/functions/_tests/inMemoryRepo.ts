@@ -10,6 +10,8 @@ import type {
   CreateBillRpcResult,
   EdgeRepository,
   MerchantBankAccountRow,
+  MerchantPeyConfigRow,
+  MerchantPeySecretsRow,
   ProductRow,
   ReserveShareRpcResult,
   SplitMode,
@@ -31,9 +33,15 @@ export class InMemoryEdgeRepository implements EdgeRepository {
   readonly charges = new Map<string, ChargeRow>();
   readonly bills = new Map<string, BillRow>();
   readonly billParticipants = new Map<string, BillParticipantRow>();
-  readonly webhookEvents = new Map<string, WebhookEventRow & { locked_until?: string | null }>();
+  readonly webhookEvents = new Map<
+    string,
+    WebhookEventRow & { locked_until?: string | null; merchant_id?: string | null }
+  >();
   readonly rateLimits = new Map<string, { windowStartMs: number; hitCount: number }>();
   readonly bankAccounts = new Map<string, MerchantBankAccountRow>();
+  readonly peyConfigs = new Map<string, MerchantPeyConfigRow>();
+  readonly peySecrets = new Map<string, MerchantPeySecretsRow>();
+  readonly merchantNames = new Map<string, string>();
   public leaseHeld = false;
   public transitionCallsToConfirmed = 0;
 
@@ -236,6 +244,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     webhookId: string;
     type: string | null;
     payload: unknown;
+    merchantId?: string | null;
   }): Promise<{ claimed: boolean; eventId: string | null }> {
     const existing = this.webhookEvents.get(input.webhookId);
     const nowMs = Date.now();
@@ -250,6 +259,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       existing.received_at = new Date(nowMs).toISOString();
       existing.error = null;
       existing.locked_until = new Date(nowMs + 30_000).toISOString();
+      existing.merchant_id = input.merchantId ?? existing.merchant_id ?? null;
       return { claimed: true, eventId: existing.id };
     }
 
@@ -263,6 +273,7 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       processed_at: null,
       error: null,
       locked_until: new Date(nowMs + 30_000).toISOString(),
+      merchant_id: input.merchantId ?? null,
     });
     return { claimed: true, eventId: id };
   }
@@ -647,9 +658,13 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     peyBankAccountId: string;
     codiStatus: BankAccountCodiStatus;
     errorMessage?: string | null;
+    merchantId?: string;
   }): Promise<MerchantBankAccountRow | null> {
     for (const [merchantId, row] of this.bankAccounts.entries()) {
-      if (row.pey_bank_account_id === input.peyBankAccountId) {
+      if (
+        row.pey_bank_account_id === input.peyBankAccountId &&
+        (!input.merchantId || merchantId === input.merchantId)
+      ) {
         const nowIso = new Date().toISOString();
         const updated: MerchantBankAccountRow = {
           ...row,
@@ -663,5 +678,86 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       }
     }
     return null;
+  }
+
+  async getMerchantName(merchantId: string): Promise<string | null> {
+    return this.merchantNames.get(merchantId) ?? null;
+  }
+
+  async updateMerchantName(merchantId: string, name: string): Promise<void> {
+    this.merchantNames.set(merchantId, name);
+  }
+
+  async getMerchantPeyConfig(merchantId: string): Promise<MerchantPeyConfigRow | null> {
+    const row = this.peyConfigs.get(merchantId);
+    return row ? { ...row } : null;
+  }
+
+  async findMerchantPeyConfigByWebhookTokenHash(
+    tokenHash: string
+  ): Promise<MerchantPeyConfigRow | null> {
+    for (const row of this.peyConfigs.values()) {
+      if (row.webhook_token_hash === tokenHash) {
+        return { ...row };
+      }
+    }
+    return null;
+  }
+
+  async upsertMerchantPeyConfig(
+    merchantId: string,
+    patch: Partial<Omit<MerchantPeyConfigRow, 'merchant_id' | 'created_at' | 'updated_at'>>
+  ): Promise<MerchantPeyConfigRow> {
+    const existing = this.peyConfigs.get(merchantId);
+    const nowIso = new Date().toISOString();
+    const row: MerchantPeyConfigRow = {
+      merchant_id: merchantId,
+      webhook_token_hash: existing?.webhook_token_hash ?? null,
+      webhook_url: existing?.webhook_url ?? null,
+      bank_account_mode: existing?.bank_account_mode ?? 'API_KEY_DEFAULT',
+      pey_api_key_configured: existing?.pey_api_key_configured ?? false,
+      pey_webhook_secret_configured: existing?.pey_webhook_secret_configured ?? false,
+      pey_connectivity_ok: existing?.pey_connectivity_ok ?? false,
+      pey_connectivity_message: existing?.pey_connectivity_message ?? null,
+      pey_connectivity_checked_at: existing?.pey_connectivity_checked_at ?? null,
+      codi_enabled: existing?.codi_enabled ?? false,
+      onboarding_step: existing?.onboarding_step ?? 1,
+      last_webhook_at: existing?.last_webhook_at ?? null,
+      created_at: existing?.created_at ?? nowIso,
+      updated_at: nowIso,
+      ...patch,
+    };
+    this.peyConfigs.set(merchantId, row);
+    return { ...row };
+  }
+
+  async getMerchantPeySecrets(merchantId: string): Promise<MerchantPeySecretsRow | null> {
+    const row = this.peySecrets.get(merchantId);
+    return row ? { ...row } : null;
+  }
+
+  async upsertMerchantPeySecrets(
+    merchantId: string,
+    patch: {
+      pey_api_key_enc?: string | null;
+      pey_webhook_secret_enc?: string | null;
+    }
+  ): Promise<MerchantPeySecretsRow> {
+    const existing = this.peySecrets.get(merchantId);
+    const nowIso = new Date().toISOString();
+    const row: MerchantPeySecretsRow = {
+      merchant_id: merchantId,
+      pey_api_key_enc:
+        patch.pey_api_key_enc !== undefined
+          ? patch.pey_api_key_enc
+          : (existing?.pey_api_key_enc ?? null),
+      pey_webhook_secret_enc:
+        patch.pey_webhook_secret_enc !== undefined
+          ? patch.pey_webhook_secret_enc
+          : (existing?.pey_webhook_secret_enc ?? null),
+      updated_at: nowIso,
+    };
+    this.peySecrets.set(merchantId, row);
+    return { ...row };
   }
 }

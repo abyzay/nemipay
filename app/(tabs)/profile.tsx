@@ -19,6 +19,7 @@ export default function ProfileRoute() {
           router.replace('/(tabs)');
         }
       }}
+      onOpenSetupWizardPress={() => router.push('/setup-pey')}
       onLogoutPress={async () => {
         stopShiftKeepAwake();
         try {

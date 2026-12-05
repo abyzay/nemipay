@@ -4,8 +4,13 @@ import {
   logStructured,
   withEdgeErrorHandling,
 } from '../_shared/errors.ts';
+import { resolveMerchantDecryptedSecrets } from '../_shared/merchantPey.ts';
 import { timingSafeEqualHashed } from '../_shared/money.ts';
-import { RealPeyAdapter, type PeyAdapter } from '../_shared/pey.ts';
+import {
+  defaultPeyAdapterFactory,
+  type PeyAdapter,
+  type PeyAdapterFactory,
+} from '../_shared/pey.ts';
 import { reconcileSingleAwaitingCharge } from '../_shared/reconcileLogic.ts';
 import {
   createSupabaseAdminClient,
@@ -16,7 +21,8 @@ import {
 
 export interface ReconcileDeps {
   repo: EdgeRepository;
-  pey: PeyAdapter;
+  createPeyAdapter: PeyAdapterFactory;
+  getEncryptionKey?: () => string;
   getCronSecret?: () => string;
 }
 
@@ -72,8 +78,31 @@ export function createReconcileChargesHandler(deps: ReconcileDeps) {
     try {
       const nowMs = Date.now();
       const candidates = await deps.repo.listChargesForReconciliation(20);
+      const merchantPeyCache = new Map<string, PeyAdapter | null>();
+      const encryptionKey = deps.getEncryptionKey?.();
       let processed = 0;
       let transitioned = 0;
+
+      const getMerchantPeyAdapter = async (merchantId: string): Promise<PeyAdapter | null> => {
+        if (merchantPeyCache.has(merchantId)) {
+          return merchantPeyCache.get(merchantId) ?? null;
+        }
+        try {
+          const secrets = await resolveMerchantDecryptedSecrets(deps.repo, merchantId, encryptionKey);
+          const adapter = secrets.apiKey
+            ? deps.createPeyAdapter({ apiKey: secrets.apiKey })
+            : null;
+          merchantPeyCache.set(merchantId, adapter);
+          return adapter;
+        } catch (error) {
+          logStructured('warn', 'reconcile.decrypt_secret_failed', {
+            merchantId,
+            error: error instanceof Error ? error.message : 'unknown',
+          });
+          merchantPeyCache.set(merchantId, null);
+          return null;
+        }
+      };
 
       const processCharge = async (charge: ChargeRow): Promise<void> => {
         try {
@@ -90,7 +119,15 @@ export function createReconcileChargesHandler(deps: ReconcileDeps) {
             processed += 1;
 
             if (claimed.pey_reference) {
-              const tx = await deps.pey.getTransaction(claimed.pey_reference);
+              const merchantPey = await getMerchantPeyAdapter(claimed.merchant_id);
+              if (!merchantPey) {
+                logStructured('warn', 'reconcile.missing_api_key', {
+                  chargeId: claimed.id,
+                  merchantId: claimed.merchant_id,
+                });
+                return;
+              }
+              const tx = await merchantPey.getTransaction(claimed.pey_reference);
               if (tx.status === 'PAID') {
                 if (tx.amountCents === null || tx.amountCents !== claimed.amount_cents) {
                   logStructured('warn', 'reconcile.amount_mismatch', {
@@ -153,11 +190,28 @@ export function createReconcileChargesHandler(deps: ReconcileDeps) {
               return;
             }
 
+            let merchantPey: PeyAdapter | null = null;
+            if (claimed.pey_reference) {
+              merchantPey = await getMerchantPeyAdapter(claimed.merchant_id);
+              if (!merchantPey) {
+                if (pastGrace) {
+                  const expiredRow = await deps.repo.applyTransition({
+                    chargeId: claimed.id,
+                    to: 'EXPIRED',
+                  });
+                  if (expiredRow.status !== charge.status) {
+                    transitioned += 1;
+                  }
+                }
+                return;
+              }
+            }
+
             processed += 1;
             const updated = await reconcileSingleAwaitingCharge(
               claimed,
               deps.repo,
-              deps.pey,
+              merchantPey ?? deps.createPeyAdapter({}),
               nowMs
             );
             if (updated.status !== charge.status) {
@@ -194,7 +248,7 @@ if (import.meta.main) {
   const adminClient = createSupabaseAdminClient();
   const handler = createReconcileChargesHandler({
     repo: createSupabaseEdgeRepository(adminClient),
-    pey: new RealPeyAdapter(),
+    createPeyAdapter: defaultPeyAdapterFactory,
   });
   Deno.serve(handler);
 }

@@ -10,6 +10,7 @@ import { useUiStore } from '@/stores';
 const mockFetchMerchantProfile = jest.fn();
 const mockFetchDailySummary = jest.fn();
 const mockFetchMovementsPage = jest.fn();
+const mockFetchPeyConfig = jest.fn();
 
 jest.mock('@/features/authentication/services', () => {
   const actual = jest.requireActual('@/features/authentication/services');
@@ -32,6 +33,14 @@ jest.mock('@/features/movements/services', () => {
   return {
     ...actual,
     fetchMovementsPage: (...args: unknown[]) => mockFetchMovementsPage(...args),
+  };
+});
+
+jest.mock('@/features/profile/services/peyConfigService', () => {
+  const actual = jest.requireActual('@/features/profile/services/peyConfigService');
+  return {
+    ...actual,
+    fetchPeyConfig: (...args: unknown[]) => mockFetchPeyConfig(...args),
   };
 });
 
@@ -81,6 +90,32 @@ describe('DashboardScreen (Inicio)', () => {
     mockFetchDailySummary.mockResolvedValue({
       totalConfirmedCents: 245000,
       countConfirmed: 3,
+    });
+
+    mockFetchPeyConfig.mockResolvedValue({
+      connected: true,
+      merchantName: 'María',
+      webhookUrl: 'https://test-project.supabase.co/functions/v1/pey-webhook/wh_123',
+      bankAccountMode: 'API_KEY_DEFAULT',
+      peyApiKeyConfigured: true,
+      peyWebhookSecretConfigured: true,
+      peyConnectivityOk: true,
+      peyConnectivityMessage: 'OK',
+      peyConnectivityCheckedAt: '2026-12-01T00:00:00.000Z',
+      codiEnabled: true,
+      onboardingStep: 6,
+      lastWebhookAt: null,
+      bankAccount: null,
+      bankAccountReady: true,
+      readyForPayments: true,
+      wizard: [
+        { id: 1, title: 'Bienvenida', completed: true, detail: '' },
+        { id: 2, title: 'Conectar comercio', completed: true, detail: '' },
+        { id: 3, title: 'Credenciales Pey', completed: true, detail: '' },
+        { id: 4, title: 'Webhooks', completed: true, detail: '' },
+        { id: 5, title: 'Verificar conexión', completed: true, detail: '' },
+        { id: 6, title: 'Activar cobros CoDi', completed: true, detail: '' },
+      ],
     });
 
     const page: MovementsPage = {
@@ -196,5 +231,44 @@ describe('DashboardScreen (Inicio)', () => {
       pathname: '/collect',
       params: { chargeId: 'chg-1' },
     });
+
+    expect(screen.queryByTestId('dashboard-pey-setup-banner')).toBeNull();
+  });
+
+  it('muestra banner de configuración pendiente cuando Pey BYOK no está completo', async () => {
+    mockFetchPeyConfig.mockResolvedValueOnce({
+      connected: false,
+      merchantName: 'María',
+      webhookUrl: null,
+      bankAccountMode: 'API_KEY_DEFAULT',
+      peyApiKeyConfigured: false,
+      peyWebhookSecretConfigured: false,
+      peyConnectivityOk: false,
+      peyConnectivityMessage: null,
+      peyConnectivityCheckedAt: null,
+      codiEnabled: false,
+      onboardingStep: 1,
+      lastWebhookAt: null,
+      bankAccount: null,
+      bankAccountReady: true,
+      readyForPayments: false,
+      wizard: [
+        { id: 1, title: 'Bienvenida', completed: false, detail: '' },
+        { id: 2, title: 'Conectar comercio', completed: false, detail: '' },
+        { id: 3, title: 'Credenciales Pey', completed: false, detail: '' },
+        { id: 4, title: 'Webhooks', completed: false, detail: '' },
+        { id: 5, title: 'Verificar conexión', completed: false, detail: '' },
+        { id: 6, title: 'Activar cobros CoDi', completed: false, detail: '' },
+      ],
+    });
+
+    await renderWithProviders(<DashboardScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-pey-setup-banner')).toBeOnTheScreen();
+    });
+
+    await fireEvent.press(screen.getByTestId('dashboard-start-setup-button'));
+    expect(router.push).toHaveBeenCalledWith('/setup-pey');
   });
 });

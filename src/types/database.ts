@@ -17,6 +17,8 @@ export type BankAccountEntityType = 'PERSON' | 'BUSINESS';
 
 export type BankAccountCodiStatus = 'PENDING' | 'PROCESSING' | 'ACTIVE' | 'ERROR';
 
+export type BankAccountMode = 'API_KEY_DEFAULT' | 'REGISTERED_BANK_ACCOUNT';
+
 export interface Database {
   public: {
     Tables: {
@@ -108,6 +110,65 @@ export interface Database {
         Relationships: [
           {
             foreignKeyName: 'merchant_bank_accounts_merchant_id_fkey';
+            columns: ['merchant_id'];
+            isOneToOne: true;
+            referencedRelation: 'merchants';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      merchant_pey_configs: {
+        Row: {
+          merchant_id: string;
+          webhook_token_hash: string | null;
+          webhook_url: string | null;
+          bank_account_mode: BankAccountMode;
+          pey_api_key_configured: boolean;
+          pey_webhook_secret_configured: boolean;
+          pey_connectivity_ok: boolean;
+          pey_connectivity_message: string | null;
+          pey_connectivity_checked_at: string | null;
+          codi_enabled: boolean;
+          onboarding_step: number;
+          last_webhook_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          merchant_id: string;
+          webhook_token_hash?: string | null;
+          webhook_url?: string | null;
+          bank_account_mode?: BankAccountMode;
+          pey_api_key_configured?: boolean;
+          pey_webhook_secret_configured?: boolean;
+          pey_connectivity_ok?: boolean;
+          pey_connectivity_message?: string | null;
+          pey_connectivity_checked_at?: string | null;
+          codi_enabled?: boolean;
+          onboarding_step?: number;
+          last_webhook_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          merchant_id?: string;
+          webhook_token_hash?: string | null;
+          webhook_url?: string | null;
+          bank_account_mode?: BankAccountMode;
+          pey_api_key_configured?: boolean;
+          pey_webhook_secret_configured?: boolean;
+          pey_connectivity_ok?: boolean;
+          pey_connectivity_message?: string | null;
+          pey_connectivity_checked_at?: string | null;
+          codi_enabled?: boolean;
+          onboarding_step?: number;
+          last_webhook_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'merchant_pey_configs_merchant_id_fkey';
             columns: ['merchant_id'];
             isOneToOne: true;
             referencedRelation: 'merchants';

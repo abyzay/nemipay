@@ -145,9 +145,57 @@ export type SplitModeInput = 'EQUAL' | 'CUSTOM' | 'FREE';
 
 export const bankAccountEntitySchema = z.enum(['PERSON', 'BUSINESS']);
 export const bankAccountCodiStatusSchema = z.enum(['PENDING', 'PROCESSING', 'ACTIVE', 'ERROR']);
+export const bankAccountModeSchema = z.enum(['API_KEY_DEFAULT', 'REGISTERED_BANK_ACCOUNT']);
 
 export type BankAccountEntityType = z.infer<typeof bankAccountEntitySchema>;
 export type BankAccountCodiStatus = z.infer<typeof bankAccountCodiStatusSchema>;
+export type BankAccountMode = z.infer<typeof bankAccountModeSchema>;
+
+export const managePeyConfigBodySchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('init'),
+      merchantName: z.string().trim().min(1).max(60).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('update'),
+      peyApiKey: z.string().trim().min(8).max(512).optional(),
+      peyWebhookSecret: z
+        .string()
+        .trim()
+        .min(12)
+        .max(512)
+        .startsWith('whsec_', 'El Webhook Secret debe iniciar con whsec_.')
+        .optional(),
+      bankAccountMode: bankAccountModeSchema.optional(),
+      codiEnabled: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('test'),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('rotate_webhook'),
+    })
+    .strict(),
+]);
+
+export type ManagePeyConfigBodyInput =
+  | { action: 'init'; merchantName?: string }
+  | {
+      action: 'update';
+      peyApiKey?: string;
+      peyWebhookSecret?: string;
+      bankAccountMode?: BankAccountMode;
+      codiEnabled?: boolean;
+    }
+  | { action: 'test' }
+  | { action: 'rotate_webhook' };
 
 const optionalTrimmedString = (minLen: number, maxLen: number) =>
   z.preprocess(
@@ -215,6 +263,7 @@ export const peyWebhookPayloadSchema = z.object({
       externalMetadata: z
         .object({
           chargeId: z.string().uuid().optional(),
+          merchantId: z.string().uuid().optional(),
         })
         .passthrough()
         .optional(),

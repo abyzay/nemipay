@@ -131,57 +131,6 @@ export async function resolveOrderTotalAndConcept(params: {
   };
 }
 
-export type ResolveMerchantBankAccountResult =
-  | { ok: true; bankAccountId: string | undefined }
-  | { ok: false; response: Response };
-
-export async function resolveMerchantBankAccountForCharge(params: {
-  req: Request;
-  repo: EdgeRepository;
-  merchantId: string;
-}): Promise<ResolveMerchantBankAccountResult> {
-  const { req, repo, merchantId } = params;
-  const bankAccount = await repo.getMerchantBankAccount(merchantId);
-
-  if (!bankAccount) {
-    if (Deno.env.get('ALLOW_DEFAULT_PEY_ACCOUNT') === 'true') {
-      return { ok: true, bankAccountId: undefined };
-    }
-    return {
-      ok: false,
-      response: errorResponse(
-        req,
-        412,
-        'BANK_ACCOUNT_NOT_CONFIGURED',
-        'Registra tu cuenta CLABE en Perfil → Métodos de pago para empezar a cobrar con CoDi.'
-      ),
-    };
-  }
-
-  if (bankAccount.codi_status !== 'ACTIVE') {
-    const statusMessages: Record<'PENDING' | 'PROCESSING' | 'ERROR', string> = {
-      PENDING:
-        'Tu cuenta CLABE está en proceso de alta ante Banxico. Intenta verificar el estatus en Perfil.',
-      PROCESSING:
-        'Tu cuenta CLABE se está procesando ante Banxico. Podrás cobrar en cuanto quede activa.',
-      ERROR:
-        'Tu cuenta CLABE presentó un error en CoDi. Revisa y vuelve a registrarla en Perfil → Métodos de pago.',
-    };
-    return {
-      ok: false,
-      response: errorResponse(
-        req,
-        412,
-        'BANK_ACCOUNT_NOT_ACTIVE',
-        statusMessages[bankAccount.codi_status],
-        { codiStatus: bankAccount.codi_status }
-      ),
-    };
-  }
-
-  return { ok: true, bankAccountId: bankAccount.pey_bank_account_id };
-}
-
 export type RequestPeyQrResult =
   | { ok: true; charge: ChargeRow }
   | { ok: false; response: Response };
@@ -199,6 +148,7 @@ export async function requestPeyQrForCharge(params: {
   try {
     const qrResult = await pey.createQrCharge({
       chargeId: charge.id,
+      merchantId,
       amountCents: charge.amount_cents,
       concept: charge.concept,
       expiresAt: charge.expires_at,

@@ -12,6 +12,8 @@ export interface PosOrderSummaryModalProps {
   totalCents: number;
   isGeneratingQr: boolean;
   errorMessage?: string | null;
+  needsPeySetup?: boolean;
+  onOpenSetup?: () => void;
   splitEnabled?: boolean;
   onToggleSplit?: (next: boolean) => void;
   onIncrement: (product: PosProduct) => void;
@@ -28,6 +30,8 @@ export function PosOrderSummaryModal({
   totalCents,
   isGeneratingQr,
   errorMessage,
+  needsPeySetup = false,
+  onOpenSetup,
   splitEnabled = false,
   onToggleSplit,
   onIncrement,
@@ -269,19 +273,30 @@ export function PosOrderSummaryModal({
         </View>
 
         {errorMessage ? (
-          <Text
-            testID="pos-summary-error"
-            style={[
-              styles.errorText,
-              {
-                fontFamily: tokens.typography.families.medium,
-                color: tokens.colors.error,
-                marginTop: tokens.spacing.space2,
-              },
-            ]}
-          >
-            {errorMessage}
-          </Text>
+          <View style={{ gap: tokens.spacing.space2, marginTop: tokens.spacing.space2 }}>
+            <Text
+              testID="pos-summary-error"
+              style={[
+                styles.errorText,
+                {
+                  fontFamily: tokens.typography.families.medium,
+                  color: tokens.colors.error,
+                },
+              ]}
+            >
+              {errorMessage}
+            </Text>
+            {needsPeySetup && onOpenSetup ? (
+              <AppButton
+                variant="outlined"
+                size="md"
+                leftIcon="sparkles"
+                label="Ir a configuración CoDi"
+                onPress={onOpenSetup}
+                testID="pos-summary-setup-button"
+              />
+            ) : null}
+          </View>
         ) : null}
 
         {onToggleSplit ? (

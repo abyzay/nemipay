@@ -11,6 +11,7 @@ import {
 
 export interface CreateQrChargeInput {
   chargeId: string;
+  merchantId?: string;
   amountCents: number;
   concept: string;
   expiresAt: string;
@@ -53,6 +54,7 @@ export interface VerifiedPeyWebhook {
   webhookId: string;
   type: string;
   chargeId: string | null;
+  merchantId: string | null;
   peyReference: string | null;
   transactionId: string | null;
   amountCents: number | null;
@@ -61,6 +63,11 @@ export interface VerifiedPeyWebhook {
   codiStatus: BankAccountCodiStatus | null;
   errorMessage: string | null;
   rawPayload: Record<string, unknown>;
+}
+
+export interface PeyConnectivityResult {
+  ok: boolean;
+  message: string;
 }
 
 export class PeyHttpError extends Error {
@@ -88,7 +95,14 @@ export interface PeyAdapter {
   verifyWebhook(rawBody: string, headers: Headers): Promise<VerifiedPeyWebhook>;
   registerBankAccount(input: RegisterBankAccountInput): Promise<RegisterBankAccountResult>;
   getBankAccount(bankAccountId: string): Promise<PeyBankAccountStatusResult>;
+  checkConnectivity(): Promise<PeyConnectivityResult>;
 }
+
+export type PeyAdapterFactory = (config: {
+  apiKey?: string;
+  webhookSecret?: string;
+  baseUrl?: string;
+}) => PeyAdapter;
 
 const WEBHOOK_TOLERANCE_SECONDS = 300;
 
@@ -213,6 +227,7 @@ export class RealPeyAdapter implements PeyAdapter {
       expiration: ttlSeconds,
       metadata: {
         chargeId: input.chargeId,
+        ...(input.merchantId ? { merchantId: input.merchantId } : {}),
       },
     };
     if (input.bankAccountId) {
@@ -353,6 +368,7 @@ export class RealPeyAdapter implements PeyAdapter {
       webhookId,
       type: parsed.type,
       chargeId: parsed.metadata?.externalMetadata?.chargeId ?? null,
+      merchantId: parsed.metadata?.externalMetadata?.merchantId ?? null,
       peyReference: parsed.codiQrId ?? null,
       transactionId: parsed.transactionId ?? null,
       amountCents,
@@ -454,4 +470,64 @@ export class RealPeyAdapter implements PeyAdapter {
       clearTimeout(timer);
     }
   }
+
+  async checkConnectivity(): Promise<PeyConnectivityResult> {
+    if (!this.apiKey) {
+      return {
+        ok: false,
+        message: 'API Key de Pey no configurada.',
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+
+    try {
+      const response = await fetch(`${this.baseUrl}/transaction/api-key`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (response.ok) {
+        return {
+          ok: true,
+          message: 'Conexión verificada con Pey CoDi API.',
+        };
+      }
+
+      let upstreamMsg = `HTTP ${response.status}`;
+      try {
+        const errJson = (await response.json()) as { error?: { message?: string } };
+        if (errJson?.error?.message) {
+          upstreamMsg = errJson.error.message;
+        }
+      } catch {
+        // Ignorar si no es JSON
+      }
+
+      return {
+        ok: false,
+        message: `Error al validar API Key en Pey (${response.status}): ${upstreamMsg}`,
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return {
+          ok: false,
+          message: 'Pey tardó demasiado en responder al validar tu API Key.',
+        };
+      }
+      return {
+        ok: false,
+        message: 'No pudimos conectar con Pey en este momento. Intenta de nuevo.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
+
+export const defaultPeyAdapterFactory: PeyAdapterFactory = (config) => new RealPeyAdapter(config);

@@ -1,4 +1,6 @@
 import { assertEquals } from 'jsr:@std/assert@1';
+import { encryptSecret, generateWebhookToken } from '../_shared/crypto.ts';
+import { sha256Hex } from '../_shared/money.ts';
 import { signStandardWebhook } from '../_shared/pey.ts';
 import { FakePeyAdapter } from '../_shared/peyFake.ts';
 import { createCancelBillHandler } from '../cancel-bill/index.ts';
@@ -11,8 +13,9 @@ const MERCHANT_A = '11111111-1111-1111-1111-111111111111';
 const MERCHANT_B = '22222222-2222-2222-2222-222222222222';
 const PROD_TACO = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const PROD_AGUA = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const TEST_ENCRYPTION_KEY = 'test-master-encryption-key-32bytes';
 
-function setup() {
+async function setup() {
   const repo = new InMemoryEdgeRepository();
   repo.products.set(PROD_TACO, {
     id: PROD_TACO,
@@ -35,7 +38,7 @@ function setup() {
     pey_bank_account_id: 'ba-merchant-a-active',
     alias: 'Cuenta Principal',
     legal_name: 'Comercio A',
-    clabe: '012180015544332211',
+    clabe: '012180015826225713',
     bank_name: 'BBVA',
     entity_type: 'PERSON',
     tax_id: null,
@@ -50,7 +53,7 @@ function setup() {
     pey_bank_account_id: 'ba-merchant-b-active',
     alias: 'Cuenta B',
     legal_name: 'Comercio B',
-    clabe: '012180015544332222',
+    clabe: '012180015826225713',
     bank_name: 'BBVA',
     entity_type: 'PERSON',
     tax_id: null,
@@ -62,6 +65,28 @@ function setup() {
   });
 
   const pey = new FakePeyAdapter();
+  const tokenA = generateWebhookToken();
+  const tokenB = generateWebhookToken();
+  for (const [merchantId, token] of [
+    [MERCHANT_A, tokenA],
+    [MERCHANT_B, tokenB],
+  ] as const) {
+    await repo.upsertMerchantPeyConfig(merchantId, {
+      webhook_token_hash: await sha256Hex(token),
+      webhook_url: `https://test-project.supabase.co/functions/v1/pey-webhook/${token}`,
+      bank_account_mode: 'REGISTERED_BANK_ACCOUNT',
+      pey_api_key_configured: true,
+      pey_webhook_secret_configured: true,
+      pey_connectivity_ok: true,
+      codi_enabled: true,
+      onboarding_step: 6,
+    });
+    await repo.upsertMerchantPeySecrets(merchantId, {
+      pey_api_key_enc: await encryptSecret(`pey_live_${merchantId}`, TEST_ENCRYPTION_KEY),
+      pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY),
+    });
+  }
+
   const authenticate = async (req: Request) => {
     const auth = req.headers.get('authorization');
     if (auth === 'Bearer valid-a') return { userId: MERCHANT_A, email: 'a@nemipay.test' };
@@ -72,14 +97,25 @@ function setup() {
   return {
     repo,
     pey,
+    tokenA,
     createBill: createBillHandler({ authenticate, repo }),
-    createShareCharge: createShareChargeHandler({ authenticate, repo, pey }),
+    createShareCharge: createShareChargeHandler({
+      authenticate,
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    }),
     cancelBill: createCancelBillHandler({ authenticate, repo }),
-    webhook: createPeyWebhookHandler({ repo, pey }),
+    webhook: createPeyWebhookHandler({
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    }),
   };
 }
 
 async function signWebhook(
+  token: string,
   secret: string,
   webhookId: string,
   payload: Record<string, unknown>
@@ -87,7 +123,7 @@ async function signWebhook(
   const rawBody = JSON.stringify(payload);
   const ts = Math.floor(Date.now() / 1000);
   const sig = await signStandardWebhook(secret, webhookId, ts, rawBody);
-  return new Request('http://localhost/pey-webhook', {
+  return new Request(`http://localhost/pey-webhook/${token}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -100,7 +136,7 @@ async function signWebhook(
 }
 
 Deno.test('create-bill rechaza sin JWT con 401 y no llama a Pey', async () => {
-  const { createBill, pey } = setup();
+  const { createBill, pey } = await setup();
   const res = await createBill(
     new Request('http://localhost/create-bill', {
       method: 'POST',
@@ -122,7 +158,7 @@ Deno.test('create-bill rechaza sin JWT con 401 y no llama a Pey', async () => {
 Deno.test(
   'create-bill calcula total en servidor desde productos, valida modos e idempotencia',
   async () => {
-    const { createBill, pey } = setup();
+    const { createBill, pey } = await setup();
     const key = crypto.randomUUID();
 
     // 4 tacos (4 * 2500 = 10000) + 2 aguas (2 * 5000 = 10000) = 20000
@@ -236,7 +272,7 @@ Deno.test(
 Deno.test(
   'create-share-charge: idempotencia, 409 parte ocupada / exceso vivos / saldo, 410 cerrada y cuenta ajena',
   async () => {
-    const { createBill, createShareCharge, cancelBill, pey } = setup();
+    const { createBill, createShareCharge, cancelBill, pey } = await setup();
 
     const billRes = await createBill(
       new Request('http://localhost/create-bill', {
@@ -425,7 +461,7 @@ Deno.test(
 Deno.test(
   'Flujo completo con webhook simulado: 4 pagos liquidan a PAID; monto distinto -> UNDER_REVIEW sin sumar; cancel-bill 409 tras pago',
   async () => {
-    const { repo, pey, createBill, createShareCharge, cancelBill, webhook } = setup();
+    const { repo, pey, tokenA, createBill, createShareCharge, cancelBill, webhook } = await setup();
 
     const billRes = await createBill(
       new Request('http://localhost/create-bill', {
@@ -460,7 +496,7 @@ Deno.test(
       assertEquals(shareRes.status, 201);
       const shareDto = await shareRes.json();
 
-      const whReq = await signWebhook(pey.webhookSecret, `wh-paid-${i}`, {
+      const whReq = await signWebhook(tokenA, pey.webhookSecret, `wh-paid-${i}`, {
         type: 'codi.qr.payment_received',
         amount: 1, // $1.00 MXN = 100 centavos
         transactionId: `tx-${i}`,
@@ -501,7 +537,7 @@ Deno.test(
     );
     const s4 = await s4Res.json();
 
-    const badWhReq = await signWebhook(pey.webhookSecret, 'wh-bad-amt', {
+    const badWhReq = await signWebhook(tokenA, pey.webhookSecret, 'wh-bad-amt', {
       type: 'codi.qr.payment_received',
       amount: 2, // esperaba $1, llegó $2 -> UNDER_REVIEW
       transactionId: 'tx-bad',
@@ -544,7 +580,7 @@ Deno.test(
         })
       );
       const sd = await sr.json();
-      const wh = await signWebhook(pey.webhookSecret, `wh2-${i}`, {
+      const wh = await signWebhook(tokenA, pey.webhookSecret, `wh2-${i}`, {
         type: 'codi.qr.payment_received',
         amount: 1,
         transactionId: `tx2-${i}`,
@@ -563,7 +599,7 @@ Deno.test(
 Deno.test(
   'create-share-charge no vuelve a llamar a Pey en replay idempotente cuando el cobro sigue en CREATING',
   async () => {
-    const { createBill, createShareCharge, pey } = setup();
+    const { createBill, createShareCharge, pey } = await setup();
     const billRes = await createBill(
       new Request('http://localhost/create-bill', {
         method: 'POST',

@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { AppButton, AppChip, AppEmptyState, AppHeader, AppIcon } from '@/components/ui';
 import { SplitSetupSheet } from '@/features/bills/components/SplitSetupSheet';
 import { useCreateCharge } from '@/features/payments/hooks/useCreateCharge';
+import { isPeySetupRequiredError } from '@/features/profile/services/peyConfigService';
 import { useAppTheme } from '@/hooks';
 import { generateIdempotencyKey } from '@/services/security/crypto';
 import { useUiStore } from '@/stores';
@@ -99,6 +100,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
   const [editingCategory, setEditingCategory] = useState<PosCategory | null>(null);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [needsPeySetup, setNeedsPeySetup] = useState(false);
 
   const idempotencyKeyRef = useRef<string | null>(null);
   const isSubmittingChargeRef = useRef(false);
@@ -348,6 +350,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
 
     isSubmittingChargeRef.current = true;
     setErrorMessage(null);
+    setNeedsPeySetup(false);
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = generateIdempotencyKey();
     }
@@ -374,6 +377,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
         router.push({ pathname: '/collect', params: { chargeId: charge.id } });
       }
     } catch (error) {
+      setNeedsPeySetup(isPeySetupRequiredError(error));
       setErrorMessage(error instanceof Error ? error.message : 'No pudimos generar el cobro CoDi.');
     } finally {
       isSubmittingChargeRef.current = false;
@@ -799,9 +803,15 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
           totalCents={totalCents}
           isGeneratingQr={createChargeMutation.isPending}
           errorMessage={errorMessage}
+          needsPeySetup={needsPeySetup}
+          onOpenSetup={() => {
+            setSummaryVisible(false);
+            router.push('/setup-pey');
+          }}
           splitEnabled={splitBillEnabled}
           onToggleSplit={(next) => {
             setErrorMessage(null);
+            setNeedsPeySetup(false);
             setSplitBillEnabled(next);
           }}
           onIncrement={(product) => incrementProduct(product, false)}

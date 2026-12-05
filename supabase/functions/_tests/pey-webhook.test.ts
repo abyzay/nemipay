@@ -1,15 +1,43 @@
 import { assertEquals } from 'jsr:@std/assert@1';
+import { encryptSecret, generateWebhookToken } from '../_shared/crypto.ts';
+import { sha256Hex } from '../_shared/money.ts';
 import { signStandardWebhook } from '../_shared/pey.ts';
 import { FakePeyAdapter } from '../_shared/peyFake.ts';
 import type { ChargeRow } from '../_shared/supabaseAdmin.ts';
 import { createPeyWebhookHandler } from '../pey-webhook/index.ts';
 import { InMemoryEdgeRepository } from './inMemoryRepo.ts';
 
+const MERCHANT_A = '11111111-1111-1111-1111-111111111111';
+const MERCHANT_B = '22222222-2222-2222-2222-222222222222';
+const TEST_ENCRYPTION_KEY = 'test-master-encryption-key-32bytes';
+
+async function seedMerchantWebhook(
+  repo: InMemoryEdgeRepository,
+  merchantId: string,
+  webhookSecret: string
+): Promise<string> {
+  const token = generateWebhookToken();
+  await repo.upsertMerchantPeyConfig(merchantId, {
+    webhook_token_hash: await sha256Hex(token),
+    webhook_url: `https://test-project.supabase.co/functions/v1/pey-webhook/${token}`,
+    pey_api_key_configured: true,
+    pey_webhook_secret_configured: true,
+    pey_connectivity_ok: true,
+    codi_enabled: true,
+    onboarding_step: 6,
+  });
+  await repo.upsertMerchantPeySecrets(merchantId, {
+    pey_api_key_enc: await encryptSecret('pey_live_test_key_1234', TEST_ENCRYPTION_KEY),
+    pey_webhook_secret_enc: await encryptSecret(webhookSecret, TEST_ENCRYPTION_KEY),
+  });
+  return token;
+}
+
 function seedCharge(repo: InMemoryEdgeRepository, overrides: Partial<ChargeRow> = {}): ChargeRow {
   const id = overrides.id ?? crypto.randomUUID();
   const row: ChargeRow = {
     id,
-    merchant_id: '11111111-1111-1111-1111-111111111111',
+    merchant_id: MERCHANT_A,
     amount_cents: 8000,
     currency: 'MXN',
     concept: 'Cobro NemiPay',
@@ -34,6 +62,7 @@ function seedCharge(repo: InMemoryEdgeRepository, overrides: Partial<ChargeRow> 
 }
 
 async function makeSignedRequest(
+  token: string,
   secret: string,
   webhookId: string,
   payload: Record<string, unknown>
@@ -41,7 +70,7 @@ async function makeSignedRequest(
   const rawBody = JSON.stringify(payload);
   const ts = Math.floor(Date.now() / 1000);
   const sig = await signStandardWebhook(secret, webhookId, ts, rawBody);
-  return new Request('http://localhost/pey-webhook', {
+  return new Request(`http://localhost/pey-webhook/${token}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -53,13 +82,34 @@ async function makeSignedRequest(
   });
 }
 
-Deno.test('pey-webhook rechaza firma inválida con 401', async () => {
+Deno.test('pey-webhook devuelve 404 para token faltante o desconocido y 401 para firma inválida', async () => {
   const repo = new InMemoryEdgeRepository();
   const pey = new FakePeyAdapter();
-  const handler = createPeyWebhookHandler({ repo, pey });
+  const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+  const handler = createPeyWebhookHandler({
+    repo,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+  });
 
-  const res = await handler(
+  const missingTokenRes = await handler(
     new Request('http://localhost/pey-webhook', {
+      method: 'POST',
+      body: '{}',
+    })
+  );
+  assertEquals(missingTokenRes.status, 404);
+
+  const unknownTokenRes = await handler(
+    new Request(`http://localhost/pey-webhook/${generateWebhookToken()}`, {
+      method: 'POST',
+      body: '{}',
+    })
+  );
+  assertEquals(unknownTokenRes.status, 404);
+
+  const badSigRes = await handler(
+    new Request(`http://localhost/pey-webhook/${tokenA}`, {
       method: 'POST',
       headers: {
         'webhook-id': 'msg_bad',
@@ -69,13 +119,45 @@ Deno.test('pey-webhook rechaza firma inválida con 401', async () => {
       body: JSON.stringify({ type: 'codi.qr.payment_received' }),
     })
   );
-  assertEquals(res.status, 401);
+  assertEquals(badSigRes.status, 401);
+});
+
+Deno.test('pey-webhook aísla comercios: token del comercio A no confirma cobros del comercio B', async () => {
+  const repo = new InMemoryEdgeRepository();
+  const pey = new FakePeyAdapter();
+  const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+  const chargeB = seedCharge(repo, { merchant_id: MERCHANT_B, pey_reference: 'qr-ref-b' });
+
+  const handler = createPeyWebhookHandler({
+    repo,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+  });
+
+  const res = await handler(
+    await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_cross_tenant', {
+      type: 'codi.qr.payment_received',
+      amount: 80,
+      codiQrId: chargeB.pey_reference,
+      transactionId: 'tx-cross-1',
+      datePaid: Math.floor(Date.now() / 1000),
+      metadata: { externalMetadata: { chargeId: chargeB.id, merchantId: MERCHANT_B } },
+    })
+  );
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).matched, false);
+  assertEquals((await repo.getChargeById(chargeB.id))?.status, 'AWAITING_PAYMENT');
 });
 
 Deno.test('pey-webhook deduplica webhook_id repetido y confirma una sola vez', async () => {
   const repo = new InMemoryEdgeRepository();
   const pey = new FakePeyAdapter();
-  const handler = createPeyWebhookHandler({ repo, pey });
+  const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+  const handler = createPeyWebhookHandler({
+    repo,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+  });
   const charge = seedCharge(repo);
 
   const payload = {
@@ -84,26 +166,32 @@ Deno.test('pey-webhook deduplica webhook_id repetido y confirma una sola vez', a
     codiQrId: charge.pey_reference,
     transactionId: 'tx-001',
     datePaid: Math.floor(Date.now() / 1000),
-    metadata: { externalMetadata: { chargeId: charge.id } },
+    metadata: { externalMetadata: { chargeId: charge.id, merchantId: MERCHANT_A } },
   };
 
-  const r1 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_dup_1', payload));
-  const r2 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_dup_1', payload));
+  const r1 = await handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_dup_1', payload));
+  const r2 = await handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_dup_1', payload));
 
   assertEquals(r1.status, 200);
   assertEquals(r2.status, 200);
   assertEquals(repo.transitionCallsToConfirmed, 1);
   assertEquals((await repo.getChargeById(charge.id))?.status, 'CONFIRMED');
+  assertEquals(Boolean((await repo.getMerchantPeyConfig(MERCHANT_A))?.last_webhook_at), true);
 });
 
 Deno.test('pey-webhook marca UNDER_REVIEW si el monto no coincide', async () => {
   const repo = new InMemoryEdgeRepository();
   const pey = new FakePeyAdapter();
-  const handler = createPeyWebhookHandler({ repo, pey });
+  const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+  const handler = createPeyWebhookHandler({
+    repo,
+    createPeyAdapter: () => pey,
+    getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+  });
   const charge = seedCharge(repo, { amount_cents: 8000 });
 
   const res = await handler(
-    await makeSignedRequest(pey.webhookSecret, 'msg_mismatch', {
+    await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_mismatch', {
       type: 'codi.qr.payment_received',
       amount: 75,
       codiQrId: charge.pey_reference,
@@ -122,14 +210,19 @@ Deno.test(
   async () => {
     const repo = new InMemoryEdgeRepository();
     const pey = new FakePeyAdapter();
-    const handler = createPeyWebhookHandler({ repo, pey });
+    const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+    const handler = createPeyWebhookHandler({
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    });
     const charge = seedCharge(repo, {
       status: 'EXPIRED',
       expires_at: new Date(Date.now() - 120_000).toISOString(),
     });
 
     const res = await handler(
-      await makeSignedRequest(pey.webhookSecret, 'msg_late', {
+      await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_late', {
         type: 'codi.qr.payment_received',
         amount: 80,
         codiQrId: charge.pey_reference,
@@ -151,11 +244,16 @@ Deno.test(
   async () => {
     const repo = new InMemoryEdgeRepository();
     const pey = new FakePeyAdapter();
-    const handler = createPeyWebhookHandler({ repo, pey });
+    const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+    const handler = createPeyWebhookHandler({
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    });
     const charge = seedCharge(repo);
 
     const unknownRes = await handler(
-      await makeSignedRequest(pey.webhookSecret, 'msg_unknown_ev', {
+      await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_unknown_ev', {
         type: 'codi.qr.expired',
         codiQrId: charge.pey_reference,
       })
@@ -173,8 +271,8 @@ Deno.test(
     };
 
     const [resA, resB] = await Promise.all([
-      handler(await makeSignedRequest(pey.webhookSecret, 'msg_c1', paymentPayload)),
-      handler(await makeSignedRequest(pey.webhookSecret, 'msg_c2', paymentPayload)),
+      handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_c1', paymentPayload)),
+      handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_c2', paymentPayload)),
     ]);
 
     assertEquals(resA.status, 200);
@@ -188,6 +286,7 @@ Deno.test(
   async () => {
     const repo = new InMemoryEdgeRepository();
     const pey = new FakePeyAdapter();
+    const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
     const charge = seedCharge(repo, { status: 'CREATING', pey_reference: null });
 
     let shouldFail = true;
@@ -200,7 +299,11 @@ Deno.test(
       return await repo.applyTransition(params);
     };
 
-    const handler = createPeyWebhookHandler({ repo: flakyRepo, pey });
+    const handler = createPeyWebhookHandler({
+      repo: flakyRepo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    });
     const payload = {
       type: 'codi.qr.payment_received',
       amount: 80,
@@ -210,11 +313,11 @@ Deno.test(
       metadata: { externalMetadata: { chargeId: charge.id } },
     };
 
-    const r1 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_retry_1', payload));
+    const r1 = await handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_retry_1', payload));
     assertEquals(r1.status, 500);
     assertEquals((await repo.getChargeById(charge.id))?.status, 'CREATING');
 
-    const r2 = await handler(await makeSignedRequest(pey.webhookSecret, 'msg_retry_1', payload));
+    const r2 = await handler(await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_retry_1', payload));
     assertEquals(r2.status, 200);
     assertEquals((await repo.getChargeById(charge.id))?.status, 'CONFIRMED');
   }
@@ -225,13 +328,18 @@ Deno.test(
   async () => {
     const repo = new InMemoryEdgeRepository();
     const pey = new FakePeyAdapter();
-    const handler = createPeyWebhookHandler({ repo, pey });
+    const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+    const handler = createPeyWebhookHandler({
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    });
 
     const ts = Math.floor(Date.now() / 1000);
     const badRaw = '{invalid-json';
     const badSig = await signStandardWebhook(pey.webhookSecret, 'msg_bad_json', ts, badRaw);
     const badRes = await handler(
-      new Request('http://localhost/pey-webhook', {
+      new Request(`http://localhost/pey-webhook/${tokenA}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -247,7 +355,7 @@ Deno.test(
 
     const charge = seedCharge(repo, { pey_reference: 'expected-ref' });
     const mismatchRes = await handler(
-      await makeSignedRequest(pey.webhookSecret, 'msg_ref_mismatch', {
+      await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_ref_mismatch', {
         type: 'codi.qr.payment_received',
         amount: 80,
         codiQrId: 'different-ref',
