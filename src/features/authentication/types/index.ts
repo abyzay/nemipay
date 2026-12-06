@@ -22,8 +22,6 @@ export interface MerchantProfilePatch {
   name?: string;
   ownerName?: string | null;
   phone?: string | null;
-  clabe?: string | null;
-  bankName?: string | null;
   notificationsEnabled?: boolean;
   voiceAnnouncementsEnabled?: boolean;
 }

@@ -35,20 +35,21 @@ export function ReportsScreen({ onBackPress }: ReportsScreenProps) {
   const { tokens } = useAppTheme();
   const queryClient = useQueryClient();
   const authenticatedUser = useUiStore((state) => state.authenticatedUser);
-  const enabled = Boolean(authenticatedUser?.id);
+  const userId = authenticatedUser?.id ?? '';
+  const enabled = Boolean(userId);
 
   const [range, setRange] = useState<ReportRange>('7d');
 
   const reportQuery = useQuery({
-    queryKey: reportKeys.sales(range),
-    queryFn: () => fetchSalesReport(range),
+    queryKey: reportKeys.sales(range, userId),
+    queryFn: () => fetchSalesReport(range, undefined, userId || undefined),
     enabled,
   });
 
   const isRefreshing = reportQuery.isRefetching && !reportQuery.isLoading;
 
   const handleRefresh = () => {
-    void queryClient.invalidateQueries({ queryKey: reportKeys.sales(range) });
+    void queryClient.invalidateQueries({ queryKey: reportKeys.sales(range, userId) });
   };
 
   const getGrowthBadge = (growthPercent: number | null): GrowthBadgeConfig => {

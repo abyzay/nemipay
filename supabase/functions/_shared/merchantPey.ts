@@ -19,9 +19,14 @@ export async function resolveMerchantDecryptedSecrets(
   }
 
   const [apiKey, webhookSecret] = await Promise.all([
-    row.pey_api_key_enc ? decryptSecret(row.pey_api_key_enc, encryptionKey) : Promise.resolve(null),
+    row.pey_api_key_enc
+      ? decryptSecret(row.pey_api_key_enc, encryptionKey, { merchantId, purpose: 'api_key' })
+      : Promise.resolve(null),
     row.pey_webhook_secret_enc
-      ? decryptSecret(row.pey_webhook_secret_enc, encryptionKey)
+      ? decryptSecret(row.pey_webhook_secret_enc, encryptionKey, {
+          merchantId,
+          purpose: 'webhook_secret',
+        })
       : Promise.resolve(null),
   ]);
 
@@ -66,6 +71,18 @@ export async function resolveMerchantPeyForCharge(params: {
         412,
         'PEY_WEBHOOK_SECRET_REQUIRED',
         'Configura tu Webhook Secret (whsec_) de Pey en Perfil → Iniciar configuración.'
+      ),
+    };
+  }
+
+  if (!config.pey_connectivity_ok) {
+    return {
+      ok: false,
+      response: errorResponse(
+        req,
+        412,
+        'PEY_CONNECTIVITY_REQUIRED',
+        'Verifica tu conexión con Pey en el Paso 5 del asistente en Perfil.'
       ),
     };
   }

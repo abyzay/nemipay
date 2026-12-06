@@ -186,9 +186,10 @@ describe('DashboardScreen (Inicio)', () => {
 
     expect(mockFetchMovementsPage).toHaveBeenCalledWith({
       page: 0,
-      pageSize: 5,
+      pageSize: 3,
       filter: 'all',
       search: '',
+      merchantId: 'merchant-1',
     });
   });
 

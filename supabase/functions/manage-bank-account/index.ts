@@ -87,11 +87,25 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
 
         try {
           const remote = await peyResolved.pey.getBankAccount(current.pey_bank_account_id);
+          if (remote.peyBankAccountId !== current.pey_bank_account_id) {
+            logStructured('warn', 'bank_account.sync_id_mismatch', {
+              merchantId: user.userId,
+              expectedId: current.pey_bank_account_id,
+              receivedId: remote.peyBankAccountId,
+            });
+            return errorResponse(
+              req,
+              502,
+              'PEY_REJECTED',
+              'La respuesta de Pey no coincide con tu cuenta bancaria registrada.'
+            );
+          }
           const updated =
             (await deps.repo.updateBankAccountStatusByPeyId({
-              peyBankAccountId: remote.peyBankAccountId,
+              peyBankAccountId: current.pey_bank_account_id,
               codiStatus: remote.codiStatus,
               errorMessage: remote.errorMessage,
+              merchantId: user.userId,
             })) ?? current;
 
           return jsonResponse(req, 200, { bankAccount: toBankAccountDto(updated) });
@@ -212,6 +226,14 @@ export function createManageBankAccountHandler(deps: ManageBankAccountDeps) {
 
         return jsonResponse(req, 201, { bankAccount: toBankAccountDto(saved) });
       } catch (error) {
+        if (error instanceof Error && error.message.toLowerCase().includes('duplicate key')) {
+          return errorResponse(
+            req,
+            409,
+            'BANK_ACCOUNT_ALREADY_LINKED',
+            'Esta cuenta bancaria ya está vinculada a otro comercio en NemiPay.'
+          );
+        }
         if (error instanceof PeyHttpError) {
           logStructured('warn', 'bank_account.register_failed', {
             merchantId: user.userId,

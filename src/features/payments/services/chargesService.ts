@@ -113,12 +113,12 @@ export async function cancelCharge(chargeId: string): Promise<Charge> {
   );
 }
 
-export async function fetchChargeById(chargeId: string): Promise<Charge> {
-  const { data, error } = await supabase
-    .from('charges')
-    .select(CHARGE_CLIENT_SELECT)
-    .eq('id', chargeId)
-    .single();
+export async function fetchChargeById(chargeId: string, merchantId?: string): Promise<Charge> {
+  let query = supabase.from('charges').select(CHARGE_CLIENT_SELECT).eq('id', chargeId);
+  if (merchantId) {
+    query = query.eq('merchant_id', merchantId);
+  }
+  const { data, error } = await query.single();
 
   if (error || !data) {
     throw new Error(error?.message ?? 'No se encontró el cobro.');

@@ -54,5 +54,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       authenticatedUser: null,
       sessionStatus: 'unauthenticated',
       shiftActive: false,
+      lastChargeMode: 'free_amount',
+      announcedChargeIds: {},
     }),
 }));

@@ -8,6 +8,7 @@ import {
   announceBillSettled,
   announcePartialBillPayment,
   keepScreenAwake,
+  releaseScreenAwake,
 } from '@/features/payments/services/announce';
 import { useAppTheme } from '@/hooks';
 import { useUiStore } from '@/stores';
@@ -35,10 +36,21 @@ export function BillScreen({ billId, onBackPress }: BillScreenProps) {
 
   const { data: resolvedDetail, isLoading, error } = useBillLive(billId);
 
-  // Mantiene la pantalla encendida mientras la cuenta está activa
+  const billStatus = resolvedDetail?.bill.status;
+  const isBillTerminal =
+    billStatus === 'PAID' || billStatus === 'CANCELLED' || billStatus === 'EXPIRED';
+
+  // Mantiene la pantalla encendida solo mientras la cuenta está activa y la libera al salir/cerrar
   useEffect(() => {
-    void keepScreenAwake();
-  }, []);
+    if (isBillTerminal) {
+      releaseScreenAwake('nemipay-bill');
+      return;
+    }
+    void keepScreenAwake('nemipay-bill');
+    return () => {
+      releaseScreenAwake('nemipay-bill');
+    };
+  }, [isBillTerminal]);
 
   // Reconstrucción al recargar: ubicarse inicialmente en el primer participante pendiente/pagando
   const defaultPendingIndex = useMemo(() => {
@@ -58,10 +70,6 @@ export function BillScreen({ billId, onBackPress }: BillScreenProps) {
       activeParticipant.charge.status === 'CREATING')
       ? activeParticipant.charge.id
       : null;
-
-  const billStatus = resolvedDetail?.bill.status;
-  const isBillTerminal =
-    billStatus === 'PAID' || billStatus === 'CANCELLED' || billStatus === 'EXPIRED';
 
   useActiveSharePolling(billId, activeChargeId, isBillTerminal);
 

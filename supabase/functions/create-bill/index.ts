@@ -7,7 +7,9 @@ import {
   logStructured,
   withEdgeErrorHandling,
 } from '../_shared/errors.ts';
+import { resolveMerchantPeyForCharge } from '../_shared/merchantPey.ts';
 import { sha256Hex } from '../_shared/money.ts';
+import { defaultPeyAdapterFactory, type PeyAdapterFactory } from '../_shared/pey.ts';
 import {
   createBillBodySchema,
   uuidSchema,
@@ -25,6 +27,8 @@ import {
 export interface CreateBillDeps {
   authenticate: AuthResolver;
   repo: EdgeRepository;
+  createPeyAdapter?: PeyAdapterFactory;
+  getEncryptionKey?: () => string;
   getMaxChargeCents?: () => number;
   getBillTtlSeconds?: () => number;
   getRateLimitPerMinute?: () => number;
@@ -80,8 +84,15 @@ export function createBillHandler(deps: CreateBillDeps) {
 
     const payload: CreateBillBodyInput = bodyParsed.data;
 
-    const [allowedByRate, resolved] = await Promise.all([
+    const [allowedByRate, peyResolved, resolved] = await Promise.all([
       deps.repo.consumeRateLimit(user.userId, 'create_bill', rateLimitPerMinute, 60),
+      resolveMerchantPeyForCharge({
+        req,
+        repo: deps.repo,
+        merchantId: user.userId,
+        createPeyAdapter: deps.createPeyAdapter ?? defaultPeyAdapterFactory,
+        encryptionKey: deps.getEncryptionKey?.(),
+      }),
       resolveOrderTotalAndConcept({
         req,
         repo: deps.repo,
@@ -103,6 +114,9 @@ export function createBillHandler(deps: CreateBillDeps) {
         'RATE_LIMITED',
         'Demasiadas cuentas creadas en el último minuto. Espera unos segundos.'
       );
+    }
+    if (!peyResolved.ok) {
+      return peyResolved.response;
     }
     if (!resolved.ok) {
       return resolved.response;

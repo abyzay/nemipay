@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import { AppIcon, type AppIconName } from '@/components/ui';
 import { useAppTheme } from '@/hooks';
 
@@ -57,7 +58,7 @@ export function resolvePosCategoryIcon(category?: string): AppIconName {
   return 'store';
 }
 
-export function PosCatalogCard({
+export const PosCatalogCard = React.memo(function PosCatalogCard({
   title,
   subtitle,
   description,
@@ -152,7 +153,9 @@ export function PosCatalogCard({
           <Image
             source={{ uri: imageUrl }}
             style={styles.cardImage}
-            resizeMode="cover"
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={imageUrl}
             testID={imageTestID}
           />
         ) : (
@@ -237,7 +240,7 @@ export function PosCatalogCard({
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

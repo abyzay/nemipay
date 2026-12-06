@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { createQueryClient, shouldRetryQuery } from '@/config/queryClient';
+import { billKeys } from '@/features/bills/queries/keys';
 import { paymentKeys } from '@/features/payments/queries/keys';
+import { reportKeys } from '@/features/reports/queries/keys';
 import {
   ApiError,
   NetworkError,
@@ -16,7 +18,7 @@ describe('Configuración fintech de TanStack Query', () => {
 
     expect(defaults.mutations?.retry).toBe(false);
     expect(defaults.queries?.staleTime).toBe(30_000);
-    expect(defaults.queries?.gcTime).toBe(300_000);
+    expect(defaults.queries?.gcTime).toBe(Infinity);
     expect(defaults.queries?.refetchOnWindowFocus).toBe(false);
   });
 
@@ -39,11 +41,13 @@ describe('Configuración fintech de TanStack Query', () => {
     }
   });
 
-  it('organiza jerárquicamente las Query Keys por funcionalidad', () => {
-    expect(paymentKeys.charge('chg-1')).toEqual(['payments', 'charges', 'chg-1']);
-    expect(paymentKeys.chargesToday()).toEqual(['payments', 'today']);
-    expect(paymentKeys.dailySummary()).toEqual(['payments', 'daily-summary']);
-    expect(paymentKeys.products()).toEqual(['products']);
+  it('organiza y aísla jerárquicamente las Query Keys por comercio', () => {
+    expect(paymentKeys.charge('chg-1', 'm-1')).toEqual(['payments', 'm-1', 'charges', 'chg-1']);
+    expect(paymentKeys.dailySummary('m-1')).toEqual(['payments', 'm-1', 'daily-summary']);
+    expect(paymentKeys.products('m-1')).toEqual(['products', 'm-1']);
+    expect(paymentKeys.products('m-2')).not.toEqual(paymentKeys.products('m-1'));
     expect(paymentKeys.merchant('m-1')).toEqual(['merchant', 'm-1']);
+    expect(billKeys.detail('b-1', 'm-1')).toEqual(['bills', 'm-1', 'detail', 'b-1']);
+    expect(reportKeys.sales('7d', 'm-1')).toEqual(['reports', 'm-1', 'sales', '7d']);
   });
 });

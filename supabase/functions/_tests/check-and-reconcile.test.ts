@@ -19,7 +19,10 @@ async function seedMerchantApiKey(repo: InMemoryEdgeRepository, merchantId = MER
     onboarding_step: 6,
   });
   await repo.upsertMerchantPeySecrets(merchantId, {
-    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY),
+    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY, {
+      merchantId,
+      purpose: 'api_key',
+    }),
   });
 }
 

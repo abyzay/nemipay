@@ -127,7 +127,16 @@ function encodeBase64Bytes(bytes: Uint8Array): string {
 function decodeStandardWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
   const trimmed = secret.trim();
   const rawBase64 = trimmed.startsWith('whsec_') ? trimmed.slice('whsec_'.length) : trimmed;
-  return decodeBase64Bytes(rawBase64);
+  let bytes: Uint8Array<ArrayBuffer>;
+  try {
+    bytes = decodeBase64Bytes(rawBase64);
+  } catch {
+    throw new WebhookSignatureError('Webhook secret con formato inválido.');
+  }
+  if (bytes.length < 16) {
+    throw new WebhookSignatureError('Webhook secret demasiado corto.');
+  }
+  return bytes;
 }
 
 export async function signStandardWebhook(
@@ -176,7 +185,15 @@ export async function verifyStandardWebhookSignature(
     throw new WebhookSignatureError('webhook-timestamp fuera de la ventana de tolerancia de 5 minutos.');
   }
 
-  const expectedSignature = await signStandardWebhook(secret, webhookId, timestampSeconds, rawBody);
+  let expectedSignature: string;
+  try {
+    expectedSignature = await signStandardWebhook(secret, webhookId, timestampSeconds, rawBody);
+  } catch (error) {
+    if (error instanceof WebhookSignatureError) {
+      throw error;
+    }
+    throw new WebhookSignatureError('Error verificando firma de webhook.');
+  }
   const expectedToken = expectedSignature.slice('v1,'.length);
 
   const candidates = signatureHeader.split(/\s+/).filter(Boolean);
@@ -201,8 +218,8 @@ export class RealPeyAdapter implements PeyAdapter {
       Deno.env.get('PEY_BASE_URL') ??
       'https://api.pey.mx'
     ).replace(/\/+$/, '');
-    this.apiKey = config?.apiKey ?? Deno.env.get('PEY_API_KEY') ?? '';
-    this.webhookSecret = config?.webhookSecret ?? Deno.env.get('PEY_WEBHOOK_SECRET') ?? '';
+    this.apiKey = config?.apiKey ?? '';
+    this.webhookSecret = config?.webhookSecret ?? '';
   }
 
   async createQrCharge(input: CreateQrChargeInput): Promise<CreateQrChargeResult> {
@@ -503,7 +520,9 @@ export class RealPeyAdapter implements PeyAdapter {
       try {
         const errJson = (await response.json()) as { error?: { message?: string } };
         if (errJson?.error?.message) {
-          upstreamMsg = errJson.error.message;
+          upstreamMsg = String(errJson.error.message)
+            .replace(/Bearer\s+\S+/gi, 'Bearer ***')
+            .slice(0, 140);
         }
       } catch {
         // Ignorar si no es JSON
@@ -511,7 +530,7 @@ export class RealPeyAdapter implements PeyAdapter {
 
       return {
         ok: false,
-        message: `Error al validar API Key en Pey (${response.status}): ${upstreamMsg}`,
+        message: `Error al validar API Key en Pey (${response.status}): ${upstreamMsg}`.slice(0, 200),
       };
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {

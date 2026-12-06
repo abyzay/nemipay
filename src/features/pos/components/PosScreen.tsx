@@ -1,5 +1,13 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { AppButton, AppChip, AppEmptyState, AppHeader, AppIcon } from '@/components/ui';
 import { SplitSetupSheet } from '@/features/bills/components/SplitSetupSheet';
@@ -71,17 +79,17 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
   const authenticatedUser = useUiStore((state) => state.authenticatedUser);
   const merchantId = authenticatedUser?.id;
 
-  const productsQuery = useProductsQuery(Boolean(merchantId));
-  const categoriesQuery = useCategoriesQuery(Boolean(merchantId));
+  const productsQuery = useProductsQuery(Boolean(merchantId), merchantId);
+  const categoriesQuery = useCategoriesQuery(Boolean(merchantId), merchantId);
 
   const createProductMutation = useCreateProductMutation(merchantId);
   const createBatchMutation = useCreateProductsBatchMutation(merchantId);
   const updateProductMutation = useUpdateProductMutation(merchantId);
-  const archiveProductMutation = useArchiveProductMutation();
+  const archiveProductMutation = useArchiveProductMutation(merchantId);
 
   const createCategoryMutation = useCreateCategoryMutation(merchantId);
   const updateCategoryMutation = useUpdateCategoryMutation(merchantId);
-  const archiveCategoryMutation = useArchiveCategoryMutation();
+  const archiveCategoryMutation = useArchiveCategoryMutation(merchantId);
 
   const createChargeMutation = useCreateCharge();
 
@@ -118,12 +126,26 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
 
   const productCountsByCategoryId = useMemo(() => {
     const map = new Map<string, number>();
+    const byNormalizedName = new Map<string, string>();
     for (const category of categories) {
-      map.set(
-        category.id,
-        products.filter((product) => matchesProductCategory(product, category)).length
-      );
+      map.set(category.id, 0);
+      byNormalizedName.set(category.name.trim().toLowerCase(), category.id);
     }
+
+    for (const product of products) {
+      let targetCategoryId: string | undefined;
+      if (product.categoryId && map.has(product.categoryId)) {
+        targetCategoryId = product.categoryId;
+      } else {
+        const normalized =
+          product.category?.trim().toLowerCase() || DEFAULT_POS_CATEGORY.toLowerCase();
+        targetCategoryId = byNormalizedName.get(normalized);
+      }
+      if (targetCategoryId) {
+        map.set(targetCategoryId, (map.get(targetCategoryId) ?? 0) + 1);
+      }
+    }
+
     return map;
   }, [categories, products]);
 
@@ -163,13 +185,18 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
     idempotencyKeyRef.current = null;
   };
 
-  const incrementProduct = (product: PosProduct, trackAsSingleTap = false) => {
+  const activeProductIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeProductIdRef.current = activeProductId;
+  }, [activeProductId]);
+
+  const incrementProduct = useCallback((product: PosProduct, trackAsSingleTap = false) => {
     setErrorMessage(null);
-    resetIdempotencyIntent();
+    idempotencyKeyRef.current = null;
     if (trackAsSingleTap) {
       lastSingleTapRef.current = {
         productId: product.id,
-        previousActiveId: activeProductId,
+        previousActiveId: activeProductIdRef.current,
       };
     } else {
       lastSingleTapRef.current = null;
@@ -185,7 +212,23 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
         idx === existingIndex ? { ...item, quantity: Math.min(99, item.quantity + 1) } : item
       );
     });
-  };
+  }, []);
+
+  const handleSingleTapProduct = useCallback(
+    (target: PosProduct) => {
+      incrementProduct(target, true);
+    },
+    [incrementProduct]
+  );
+
+  const handleSelectCategory = useCallback((target: PosCategory) => {
+    setSelectedCategoryId(target.id);
+  }, []);
+
+  const handleDoubleTapEditCategory = useCallback((target: PosCategory) => {
+    setEditingCategory(target);
+    setCategoryFormVisible(true);
+  }, []);
 
   const decrementProduct = (productId: string) => {
     setErrorMessage(null);
@@ -232,11 +275,11 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
     setCartItems([]);
   };
 
-  const handleDoubleTapEditProduct = (product: PosProduct) => {
+  const handleDoubleTapEditProduct = useCallback((product: PosProduct) => {
     const pendingTap = lastSingleTapRef.current;
     if (pendingTap && pendingTap.productId === product.id) {
       lastSingleTapRef.current = null;
-      resetIdempotencyIntent();
+      idempotencyKeyRef.current = null;
       setCartItems((prev) =>
         prev
           .map((item) =>
@@ -248,13 +291,13 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
     }
     setEditingProduct(product);
     setProductFormVisible(true);
-  };
+  }, []);
 
-  const handleLongPressEditProduct = (product: PosProduct) => {
+  const handleLongPressEditProduct = useCallback((product: PosProduct) => {
     lastSingleTapRef.current = null;
     setEditingProduct(product);
     setProductFormVisible(true);
-  };
+  }, []);
 
   const handleSaveProduct = async (draft: PosProductDraft, existingId?: string) => {
     setErrorMessage(null);
@@ -644,6 +687,10 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
           keyExtractor={(row, idx) => row[0]?.id ?? `cat-row-${idx}`}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           style={styles.catalogList}
           contentContainerStyle={{
             gap: tokens.spacing.space2 + 2,
@@ -656,11 +703,8 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
                   key={category.id}
                   category={category}
                   productsCount={productCountsByCategoryId.get(category.id) ?? 0}
-                  onSingleTap={(target) => setSelectedCategoryId(target.id)}
-                  onDoubleTapEdit={(target) => {
-                    setEditingCategory(target);
-                    setCategoryFormVisible(true);
-                  }}
+                  onSingleTap={handleSelectCategory}
+                  onDoubleTapEdit={handleDoubleTapEditCategory}
                 />
               ))}
               {row.length < 3
@@ -697,6 +741,10 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
           keyExtractor={(row, idx) => row[0]?.id ?? `prod-row-${idx}`}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           style={styles.catalogList}
           contentContainerStyle={{
             gap: tokens.spacing.space2 + 2,
@@ -710,7 +758,7 @@ export function PosScreen({ onBackPress, onChargeCreated }: PosScreenProps) {
                   product={product}
                   quantity={quantitiesById.get(product.id) ?? 0}
                   isActive={activeItem?.product.id === product.id}
-                  onSingleTap={(target) => incrementProduct(target, true)}
+                  onSingleTap={handleSingleTapProduct}
                   onDoubleTapEdit={handleDoubleTapEditProduct}
                   onLongPressEdit={handleLongPressEditProduct}
                 />

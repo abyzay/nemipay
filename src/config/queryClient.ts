@@ -40,7 +40,7 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 30_000,
-        gcTime: 300_000,
+        gcTime: process.env.NODE_ENV === 'test' ? Infinity : 300_000,
         refetchOnWindowFocus: false,
         refetchOnReconnect: true,
         retry: shouldRetryQuery,

@@ -10,6 +10,19 @@ import type {
 const MEXICO_CITY_TZ = 'America/Mexico_City';
 const DAY_MS = 86_400_000;
 
+const MEXICO_CITY_DATE_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: MEXICO_CITY_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+  } catch {
+    return null;
+  }
+})();
+
 const salesReportRpcSchema = z.object({
   range: z.enum(['7d', '30d', '90d']),
   totalCents: z.number(),
@@ -53,23 +66,21 @@ function getMexicoCityDateParts(date: Date): {
   day: number;
 } {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: MEXICO_CITY_TZ,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-    const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getFullYear());
-    const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getMonth() + 1);
-    const day = Number(parts.find((p) => p.type === 'day')?.value ?? date.getDate());
-    return { year, month, day };
+    if (MEXICO_CITY_DATE_FORMATTER) {
+      const parts = MEXICO_CITY_DATE_FORMATTER.formatToParts(date);
+      const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getFullYear());
+      const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getMonth() + 1);
+      const day = Number(parts.find((p) => p.type === 'day')?.value ?? date.getDate());
+      return { year, month, day };
+    }
   } catch {
-    return {
-      year: date.getFullYear(),
-      month: date.getMonth() + 1,
-      day: date.getDate(),
-    };
+    // Fallback abajo
   }
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+  };
 }
 
 function toMexicoCityDayUtc(date: Date): number {
@@ -210,7 +221,11 @@ function isMissingRpcError(error: { code?: string; message: string }, fnName: st
   );
 }
 
-async function fetchSalesReportFallback(range: ReportRange, now: Date): Promise<SalesReportData> {
+async function fetchSalesReportFallback(
+  range: ReportRange,
+  now: Date,
+  merchantId?: string
+): Promise<SalesReportData> {
   const PAGE_SIZE = 1000;
   const MAX_PAGES = 10;
   const days = getRangeDays(range);
@@ -221,13 +236,19 @@ async function fetchSalesReportFallback(range: ReportRange, now: Date): Promise<
     const from = page * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('charges')
       .select('amount_cents, created_at, paid_at')
       .eq('status', 'CONFIRMED')
       .gte('created_at', sinceIso)
       .order('created_at', { ascending: true })
       .range(from, to);
+
+    if (merchantId) {
+      query = query.eq('merchant_id', merchantId);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(error.message);
@@ -246,13 +267,14 @@ async function fetchSalesReportFallback(range: ReportRange, now: Date): Promise<
 
 export async function fetchSalesReport(
   range: ReportRange,
-  now: Date = new Date()
+  now: Date = new Date(),
+  merchantId?: string
 ): Promise<SalesReportData> {
   const { data, error } = await supabase.rpc('sales_report', { p_range: range });
 
   if (error) {
     if (isMissingRpcError(error, 'sales_report')) {
-      return await fetchSalesReportFallback(range, now);
+      return await fetchSalesReportFallback(range, now, merchantId);
     }
     throw new Error(error.message);
   }

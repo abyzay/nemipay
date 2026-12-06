@@ -102,8 +102,12 @@ export async function uploadPosImageToStorage(
     return null;
   }
 
-  if (rawUri.startsWith('http://') || rawUri.startsWith('https://')) {
+  if (rawUri.startsWith('https://')) {
     return rawUri;
+  }
+
+  if (rawUri.startsWith('http://')) {
+    throw new Error('Las URLs de imágenes externas deben usar HTTPS.');
   }
 
   let targetUri = rawUri;

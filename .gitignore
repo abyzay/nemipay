@@ -48,3 +48,6 @@ coverage/
 
 # Netlify
 .netlify/
+
+# Supabase local CLI cache
+supabase/.temp/

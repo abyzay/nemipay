@@ -45,6 +45,16 @@ export function createCheckChargeHandler(deps: CheckChargeDeps) {
       return errorResponse(req, 401, 'UNAUTHORIZED', 'Sesión requerida.');
     }
 
+    const allowedByRate = await deps.repo.consumeRateLimit(user.userId, 'check_charge', 60, 60);
+    if (!allowedByRate) {
+      return errorResponse(
+        req,
+        429,
+        'RATE_LIMITED',
+        'Demasiadas consultas seguidas. Espera unos segundos.'
+      );
+    }
+
     let rawJson: unknown;
     try {
       rawJson = await req.json();

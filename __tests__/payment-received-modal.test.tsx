@@ -5,16 +5,6 @@ import { createQueryClient } from '@/config/queryClient';
 import { PaymentReceivedModal } from '@/features/payments/components';
 import type { Charge } from '@/features/payments/types';
 
-jest.mock('@react-native-vector-icons/ionicons', () => {
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
-
-  return {
-    Ionicons: ({ name, testID }: { name: string; testID?: string }) =>
-      createElement(Text, { testID: testID ?? `ionicon-${name}` }, name),
-  };
-});
-
 function renderWithProviders(ui: React.ReactElement) {
   return render(
     <AppProviders

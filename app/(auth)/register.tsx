@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { router } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { StyleSheet, Text, View } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 import { ScreenContainer } from '@/components/layout';
@@ -12,10 +13,12 @@ import {
   signUpWithEmailPassword,
 } from '@/features/authentication/services';
 import { useAppTheme } from '@/hooks';
+import { supabase } from '@/services/supabase';
 import { useUiStore } from '@/stores';
 
 export default function RegisterRoute() {
   const { tokens } = useAppTheme();
+  const queryClient = useQueryClient();
   const setAuthenticatedUser = useUiStore((state) => state.setAuthenticatedUser);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending, setIsResending] = useState(false);
@@ -34,6 +37,9 @@ export default function RegisterRoute() {
       });
 
       if (result.session?.user) {
+        await queryClient.cancelQueries();
+        queryClient.clear();
+        void supabase.removeAllChannels();
         setAuthenticatedUser(mapSupabaseUser(result.session.user));
         router.replace('/(tabs)');
         return;

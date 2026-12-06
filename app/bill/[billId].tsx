@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { AuthRouteGuard } from '@/components/layout';
 import { BillScreen } from '@/features/bills';
 
 export default function BillRoute() {
@@ -13,9 +14,9 @@ export default function BillRoute() {
     }
   };
 
-  if (!resolvedBillId) {
-    return null;
-  }
-
-  return <BillScreen billId={resolvedBillId} onBackPress={handleBackPress} />;
+  return (
+    <AuthRouteGuard>
+      {resolvedBillId ? <BillScreen billId={resolvedBillId} onBackPress={handleBackPress} /> : null}
+    </AuthRouteGuard>
+  );
 }

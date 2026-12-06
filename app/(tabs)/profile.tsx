@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { signOutSession } from '@/features/authentication/services';
 import { stopShiftKeepAwake } from '@/features/payments/services/announce';
 import { ProfileScreen } from '@/features/profile/components';
+import { supabase } from '@/services/supabase';
 import { useUiStore } from '@/stores';
 
 export default function ProfileRoute() {
@@ -25,7 +26,9 @@ export default function ProfileRoute() {
         try {
           await signOutSession();
         } finally {
+          await queryClient.cancelQueries();
           queryClient.clear();
+          void supabase.removeAllChannels();
           clearSession();
           router.replace('/(auth)/welcome');
         }

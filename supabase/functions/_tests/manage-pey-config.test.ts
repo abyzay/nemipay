@@ -33,17 +33,32 @@ function setup() {
   return { repo, pey, handler };
 }
 
-Deno.test('crypto: AES-256-GCM cifra, descifra y rechaza ciphertext alterado', async () => {
+Deno.test('crypto: AES-256-GCM v2 cifra, descifra y aísla por comercio y propósito', async () => {
   const secret = 'whsec_dGVzdC1zZWNyZXQtMzItYnl0ZXMtbG9uZy0xMjM0NTY=';
-  const encrypted = await encryptSecret(secret, TEST_ENCRYPTION_KEY);
-  assertEquals(encrypted.startsWith('v1:'), true);
+  const ctxA = { merchantId: MERCHANT_A, purpose: 'webhook_secret' as const };
+  const encrypted = await encryptSecret(secret, TEST_ENCRYPTION_KEY, ctxA);
+  assertEquals(encrypted.startsWith('v2:'), true);
   assertEquals(encrypted.includes(secret), false);
 
-  const decrypted = await decryptSecret(encrypted, TEST_ENCRYPTION_KEY);
+  const decrypted = await decryptSecret(encrypted, TEST_ENCRYPTION_KEY, ctxA);
   assertEquals(decrypted, secret);
 
+  // Rechaza descifrar para otro comercio u otro propósito (AAD mismatch)
   await assertRejects(async () => {
-    await decryptSecret(`${encrypted.slice(0, -2)}AA`, TEST_ENCRYPTION_KEY);
+    await decryptSecret(encrypted, TEST_ENCRYPTION_KEY, {
+      merchantId: '22222222-2222-2222-2222-222222222222',
+      purpose: 'webhook_secret',
+    });
+  });
+  await assertRejects(async () => {
+    await decryptSecret(encrypted, TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'api_key',
+    });
+  });
+
+  await assertRejects(async () => {
+    await decryptSecret(`${encrypted.slice(0, -2)}AA`, TEST_ENCRYPTION_KEY, ctxA);
   });
 });
 
@@ -114,9 +129,12 @@ Deno.test('manage-pey-config ejecuta el flujo completo de 6 pasos y rotación de
   assertEquals(keyDto.peyApiKeyConfigured, true);
   assertEquals(keyDto.onboardingStep, 3);
   const storedSecrets = await repo.getMerchantPeySecrets(MERCHANT_A);
-  assertEquals(storedSecrets?.pey_api_key_enc?.startsWith('v1:'), true);
+  assertEquals(storedSecrets?.pey_api_key_enc?.startsWith('v2:'), true);
   assertEquals(
-    await decryptSecret(storedSecrets!.pey_api_key_enc!, TEST_ENCRYPTION_KEY),
+    await decryptSecret(storedSecrets!.pey_api_key_enc!, TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'api_key',
+    }),
     'pey_live_abcdef123456'
   );
 
@@ -202,4 +220,27 @@ Deno.test('manage-pey-config ejecuta el flujo completo de 6 pasos y rotación de
   assertEquals(rotateRes.status, 200);
   const rotateDto = await rotateRes.json();
   assertEquals(rotateDto.webhookUrl !== initDto.webhookUrl, true);
+
+  // Actualizar API Key revoca conectividad y desactiva CoDi hasta revalidar en Paso 5
+  const rekeyRes = await handler(
+    new Request('http://localhost/manage-pey-config', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update', peyApiKey: 'pey_live_rotated_key_999' }),
+    })
+  );
+  assertEquals(rekeyRes.status, 200);
+  const rekeyDto = await rekeyRes.json();
+  assertEquals(rekeyDto.peyConnectivityOk, false);
+  assertEquals(rekeyDto.codiEnabled, false);
+
+  // Rechaza whsec_ con Base64 inválido
+  const badWhsecRes = await handler(
+    new Request('http://localhost/manage-pey-config', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update', peyWebhookSecret: 'whsec_not-valid-base64!!!' }),
+    })
+  );
+  assertEquals(badWhsecRes.status, 400);
 });

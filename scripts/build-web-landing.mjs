@@ -47,7 +47,7 @@ function buildLandingHtml() {
     />
     <script>
       if (window.self !== window.top) {
-        window.location.replace('/app.html');
+        window.location.replace('/app.html?demo=1');
       }
     </script>
     <style>
@@ -1290,7 +1290,7 @@ function buildLandingHtml() {
               <div class="phone-screen">
                 <iframe
                   id="nemipay-demo-frame"
-                  src="/app.html"
+                  src="/app.html?demo=1"
                   title="Demo interactiva de NemiPay"
                   allow="clipboard-write; microphone"
                 ></iframe>
@@ -1703,7 +1703,7 @@ function buildLandingHtml() {
         var frame = document.getElementById('nemipay-demo-frame');
         if (reloadBtn && frame) {
           reloadBtn.addEventListener('click', function () {
-            frame.setAttribute('src', '/app.html?t=' + Date.now());
+            frame.setAttribute('src', '/app.html?demo=1&t=' + Date.now());
           });
         }
 

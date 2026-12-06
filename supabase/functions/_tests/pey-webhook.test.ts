@@ -27,8 +27,14 @@ async function seedMerchantWebhook(
     onboarding_step: 6,
   });
   await repo.upsertMerchantPeySecrets(merchantId, {
-    pey_api_key_enc: await encryptSecret('pey_live_test_key_1234', TEST_ENCRYPTION_KEY),
-    pey_webhook_secret_enc: await encryptSecret(webhookSecret, TEST_ENCRYPTION_KEY),
+    pey_api_key_enc: await encryptSecret('pey_live_test_key_1234', TEST_ENCRYPTION_KEY, {
+      merchantId,
+      purpose: 'api_key',
+    }),
+    pey_webhook_secret_enc: await encryptSecret(webhookSecret, TEST_ENCRYPTION_KEY, {
+      merchantId,
+      purpose: 'webhook_secret',
+    }),
   });
   return token;
 }
@@ -351,7 +357,7 @@ Deno.test(
       })
     );
     assertEquals(badRes.status, 400);
-    assertEquals(repo.webhookEvents.get('msg_bad_json')?.processed_at, null);
+    assertEquals(repo.webhookEvents.get(`${MERCHANT_A}:msg_bad_json`)?.processed_at, null);
 
     const charge = seedCharge(repo, { pey_reference: 'expected-ref' });
     const mismatchRes = await handler(
@@ -368,5 +374,93 @@ Deno.test(
     const updated = await repo.getChargeById(charge.id);
     assertEquals(updated?.status, 'UNDER_REVIEW');
     assertEquals(updated?.failure_reason, 'PEY_REFERENCE_MISMATCH');
+  }
+);
+
+Deno.test(
+  'pey-webhook aísla webhook_id por comercio, rechaza secreto inválido con 401 sin escribir DB y limita payload > 64KB',
+  async () => {
+    const repo = new InMemoryEdgeRepository();
+    const pey = new FakePeyAdapter();
+    const tokenA = await seedMerchantWebhook(repo, MERCHANT_A, pey.webhookSecret);
+    const tokenB = await seedMerchantWebhook(repo, MERCHANT_B, pey.webhookSecret);
+
+    // Comercio B con secreto mal formado no debe escribir webhook_events al fallar verificación
+    await repo.upsertMerchantPeySecrets(MERCHANT_B, {
+      pey_webhook_secret_enc: await encryptSecret('whsec_bad!!secret', TEST_ENCRYPTION_KEY, {
+        merchantId: MERCHANT_B,
+        purpose: 'webhook_secret',
+      }),
+    });
+
+    const handler = createPeyWebhookHandler({
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    });
+
+    const badSecretRes = await handler(
+      new Request(`http://localhost/pey-webhook/${tokenB}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': 'msg_bad_whsec',
+          'webhook-timestamp': String(Math.floor(Date.now() / 1000)),
+          'webhook-signature': 'v1,dummy',
+        },
+        body: '{}',
+      })
+    );
+    assertEquals(badSecretRes.status, 401);
+    assertEquals(repo.webhookEvents.has(`${MERCHANT_B}:msg_bad_whsec`), false);
+
+    // Restaurar secreto válido en B y verificar que el mismo webhook_id se procesa por separado en A y B
+    await repo.upsertMerchantPeySecrets(MERCHANT_B, {
+      pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY, {
+        merchantId: MERCHANT_B,
+        purpose: 'webhook_secret',
+      }),
+    });
+
+    const chargeA = seedCharge(repo, { merchant_id: MERCHANT_A, pey_reference: 'ref-iso-a' });
+    const chargeB = seedCharge(repo, { merchant_id: MERCHANT_B, pey_reference: 'ref-iso-b' });
+    const ts = Math.floor(Date.now() / 1000);
+
+    const resB = await handler(
+      await makeSignedRequest(tokenB, pey.webhookSecret, 'msg_shared_id', {
+        type: 'codi.qr.payment_received',
+        amount: 80,
+        codiQrId: chargeB.pey_reference,
+        transactionId: 'tx-iso-b',
+        datePaid: ts,
+        metadata: { externalMetadata: { chargeId: chargeB.id, merchantId: MERCHANT_B } },
+      })
+    );
+    assertEquals(resB.status, 200);
+    assertEquals((await repo.getChargeById(chargeB.id))?.status, 'CONFIRMED');
+
+    const resA = await handler(
+      await makeSignedRequest(tokenA, pey.webhookSecret, 'msg_shared_id', {
+        type: 'codi.qr.payment_received',
+        amount: 80,
+        codiQrId: chargeA.pey_reference,
+        transactionId: 'tx-iso-a',
+        datePaid: ts,
+        metadata: { externalMetadata: { chargeId: chargeA.id, merchantId: MERCHANT_A } },
+      })
+    );
+    assertEquals(resA.status, 200);
+    assertEquals((await resA.json()).deduplicated, undefined);
+    assertEquals((await repo.getChargeById(chargeA.id))?.status, 'CONFIRMED');
+
+    // Rechaza payload > 64 KB antes de verificar firma
+    const oversized = await handler(
+      new Request(`http://localhost/pey-webhook/${tokenA}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: 'x'.repeat(70 * 1024),
+      })
+    );
+    assertEquals(oversized.status, 413);
   }
 );

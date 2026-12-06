@@ -5,6 +5,32 @@ export const MOVEMENTS_PAGE_SIZE = 20;
 
 const MEXICO_CITY_TZ = 'America/Mexico_City';
 
+const MEXICO_CITY_DATE_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: MEXICO_CITY_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+  } catch {
+    return null;
+  }
+})();
+
+const MEXICO_CITY_TIME_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: MEXICO_CITY_TZ,
+    });
+  } catch {
+    return null;
+  }
+})();
+
 const SHORT_MONTHS_ES = [
   'Ene',
   'Feb',
@@ -26,41 +52,36 @@ function getMexicoCityDateParts(date: Date): {
   day: number;
 } {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: MEXICO_CITY_TZ,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-    const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getFullYear());
-    const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getMonth() + 1);
-    const day = Number(parts.find((p) => p.type === 'day')?.value ?? date.getDate());
-    return { year, month, day };
+    if (MEXICO_CITY_DATE_FORMATTER) {
+      const parts = MEXICO_CITY_DATE_FORMATTER.formatToParts(date);
+      const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getFullYear());
+      const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getMonth() + 1);
+      const day = Number(parts.find((p) => p.type === 'day')?.value ?? date.getDate());
+      return { year, month, day };
+    }
   } catch {
-    return {
-      year: date.getFullYear(),
-      month: date.getMonth() + 1,
-      day: date.getDate(),
-    };
+    // Fallback abajo
   }
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+  };
 }
 
 function formatMexicoCityTime(date: Date): string {
   try {
-    const formatted = new Intl.DateTimeFormat('es-MX', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-      timeZone: MEXICO_CITY_TZ,
-    }).format(date);
-    return formatted;
+    if (MEXICO_CITY_TIME_FORMATTER) {
+      return MEXICO_CITY_TIME_FORMATTER.format(date);
+    }
   } catch {
-    const hours24 = date.getHours();
-    const minutes = date.getMinutes().toString().padStart(2, '0');
-    const period = hours24 >= 12 ? 'p.m.' : 'a.m.';
-    const hours12 = (hours24 % 12 === 0 ? 12 : hours24 % 12).toString().padStart(2, '0');
-    return `${hours12}:${minutes} ${period}`;
+    // Fallback abajo
   }
+  const hours24 = date.getHours();
+  const minutes = date.getMinutes().toString().padStart(2, '0');
+  const period = hours24 >= 12 ? 'p.m.' : 'a.m.';
+  const hours12 = (hours24 % 12 === 0 ? 12 : hours24 % 12).toString().padStart(2, '0');
+  return `${hours12}:${minutes} ${period}`;
 }
 
 export function formatMovementDateLabel(isoDate: string, now: Date = new Date()): string {
@@ -107,11 +128,16 @@ export function formatReceiptDateTime(isoDate: string | null | undefined): strin
 const PENDING_STATUSES: MovementStatus[] = ['AWAITING_PAYMENT', 'CREATING'];
 const OTHER_STATUSES: MovementStatus[] = ['EXPIRED', 'CANCELLED', 'FAILED', 'UNDER_REVIEW'];
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
 export interface FetchMovementsPageParams {
   page?: number;
   pageSize?: number;
   filter?: MovementFilter;
   search?: string;
+  merchantId?: string;
 }
 
 export async function fetchMovementsPage({
@@ -119,6 +145,7 @@ export async function fetchMovementsPage({
   pageSize = MOVEMENTS_PAGE_SIZE,
   filter = 'all',
   search = '',
+  merchantId,
 }: FetchMovementsPageParams = {}): Promise<MovementsPage> {
   const from = page * pageSize;
   const toWithLookahead = from + pageSize;
@@ -131,6 +158,10 @@ export async function fetchMovementsPage({
     .order('created_at', { ascending: false })
     .range(from, toWithLookahead);
 
+  if (merchantId) {
+    query = query.eq('merchant_id', merchantId);
+  }
+
   if (filter === 'received') {
     query = query.eq('status', 'CONFIRMED');
   } else if (filter === 'pending') {
@@ -141,7 +172,7 @@ export async function fetchMovementsPage({
 
   const trimmedSearch = search.trim();
   if (trimmedSearch.length > 0) {
-    query = query.ilike('concept', `%${trimmedSearch}%`);
+    query = query.ilike('concept', `%${escapeLikePattern(trimmedSearch)}%`);
   }
 
   const { data, error } = await query;
@@ -153,6 +184,7 @@ export async function fetchMovementsPage({
   const allRows = data ?? [];
   const hasMore = allRows.length > pageSize;
   const rows = hasMore ? allRows.slice(0, pageSize) : allRows;
+  const now = new Date();
   const items: TodayMovement[] = rows.map((row) => {
     const timestamp = row.paid_at ?? row.created_at;
     return {
@@ -160,7 +192,7 @@ export async function fetchMovementsPage({
       concept: row.concept,
       amountCents: row.amount_cents,
       currency: row.currency === 'MXN' ? 'MXN' : 'MXN',
-      timeLabel: formatMovementDateLabel(timestamp),
+      timeLabel: formatMovementDateLabel(timestamp, now),
       status: row.status,
       paidAfterExpiry: row.paid_after_expiry,
       billId: row.bill_id ?? null,
@@ -173,24 +205,4 @@ export async function fetchMovementsPage({
     nextPage: hasMore ? page + 1 : null,
     totalCount: null,
   };
-}
-
-export async function fetchChargesToday(): Promise<TodayMovement[]> {
-  const { data, error } = await supabase.rpc('charges_today');
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    concept: row.concept,
-    amountCents: row.amount_cents,
-    currency: 'MXN',
-    timeLabel: formatMovementDateLabel(row.paid_at ?? row.created_at),
-    status: row.status,
-    paidAfterExpiry: row.paid_after_expiry,
-    billId: row.bill_id ?? null,
-    createdAt: row.created_at,
-  }));
 }

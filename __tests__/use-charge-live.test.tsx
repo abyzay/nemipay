@@ -86,7 +86,9 @@ describe('useChargeLive', () => {
       expect(result.current.data?.status).toBe('AWAITING_PAYMENT');
     });
 
-    expect(mockChannel).toHaveBeenCalledWith(`charge-live-${baseRow.id}`);
+    expect(mockChannel).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^charge-live-${baseRow.id}-`))
+    );
     expect(realtimeHandler).not.toBeNull();
 
     act(() => {

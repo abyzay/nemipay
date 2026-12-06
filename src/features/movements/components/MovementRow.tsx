@@ -84,7 +84,11 @@ export const MOVEMENT_STATUS_META: Record<MovementStatus, StatusVisualConfig> = 
   },
 };
 
-export function MovementRow({ movement, onPress, testID }: MovementRowProps) {
+export const MovementRow = React.memo(function MovementRow({
+  movement,
+  onPress,
+  testID,
+}: MovementRowProps) {
   const { tokens } = useAppTheme();
   const isConfirmed = movement.status === 'CONFIRMED';
   const meta = MOVEMENT_STATUS_META[movement.status];
@@ -177,7 +181,7 @@ export function MovementRow({ movement, onPress, testID }: MovementRowProps) {
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

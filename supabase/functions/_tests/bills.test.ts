@@ -82,8 +82,14 @@ async function setup() {
       onboarding_step: 6,
     });
     await repo.upsertMerchantPeySecrets(merchantId, {
-      pey_api_key_enc: await encryptSecret(`pey_live_${merchantId}`, TEST_ENCRYPTION_KEY),
-      pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY),
+      pey_api_key_enc: await encryptSecret(`pey_live_${merchantId}`, TEST_ENCRYPTION_KEY, {
+        merchantId,
+        purpose: 'api_key',
+      }),
+      pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY, {
+        merchantId,
+        purpose: 'webhook_secret',
+      }),
     });
   }
 
@@ -98,7 +104,12 @@ async function setup() {
     repo,
     pey,
     tokenA,
-    createBill: createBillHandler({ authenticate, repo }),
+    createBill: createBillHandler({
+      authenticate,
+      repo,
+      createPeyAdapter: () => pey,
+      getEncryptionKey: () => TEST_ENCRYPTION_KEY,
+    }),
     createShareCharge: createShareChargeHandler({
       authenticate,
       repo,

@@ -20,6 +20,28 @@ jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),
 }));
 
+jest.mock('expo-secure-store', () => {
+  const store = new Map();
+  return {
+    getItemAsync: jest.fn(async (key) => store.get(key) ?? null),
+    setItemAsync: jest.fn(async (key, value) => {
+      store.set(key, String(value));
+    }),
+    deleteItemAsync: jest.fn(async (key) => {
+      store.delete(key);
+    }),
+  };
+});
+
+jest.mock('expo-image', () => {
+  const { createElement } = require('react');
+  const { Image } = require('react-native');
+  return {
+    Image: ({ contentFit, cachePolicy, recyclingKey, ...rest }) =>
+      createElement(Image, { resizeMode: contentFit ?? 'cover', ...rest }),
+  };
+});
+
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
   randomUUID: () => '11111111-1111-4111-8111-111111111111',

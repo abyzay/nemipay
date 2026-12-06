@@ -1,13 +1,11 @@
 import React from 'react';
-import { Redirect, Stack } from 'expo-router';
-import { useUiStore } from '@/stores';
+import { Stack } from 'expo-router';
+import { AuthRouteGuard } from '@/components/layout';
 
 export default function CollectLayout() {
-  const sessionStatus = useUiStore((state) => state.sessionStatus);
-
-  if (sessionStatus === 'unauthenticated') {
-    return <Redirect href="/(auth)/welcome" />;
-  }
-
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <AuthRouteGuard>
+      <Stack screenOptions={{ headerShown: false }} />
+    </AuthRouteGuard>
+  );
 }

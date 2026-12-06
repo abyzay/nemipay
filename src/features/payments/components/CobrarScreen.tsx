@@ -17,11 +17,12 @@ export interface CobrarScreenProps {
 export function CobrarScreen({ onBackPress }: CobrarScreenProps = {}) {
   const { tokens } = useAppTheme();
   const authenticatedUser = useUiStore((state) => state.authenticatedUser);
+  const userId = authenticatedUser?.id ?? '';
 
   const summaryQuery = useQuery({
-    queryKey: paymentKeys.dailySummary(),
+    queryKey: paymentKeys.dailySummary(userId),
     queryFn: fetchDailySummary,
-    enabled: Boolean(authenticatedUser?.id),
+    enabled: Boolean(userId),
   });
 
   const totalCents = summaryQuery.data?.totalConfirmedCents ?? 0;

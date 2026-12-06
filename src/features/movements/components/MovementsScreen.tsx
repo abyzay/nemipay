@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -31,7 +32,8 @@ export function MovementsScreen() {
   const { tokens } = useAppTheme();
   const queryClient = useQueryClient();
   const authenticatedUser = useUiStore((state) => state.authenticatedUser);
-  const enabled = Boolean(authenticatedUser?.id);
+  const userId = authenticatedUser?.id ?? '';
+  const enabled = Boolean(userId);
 
   const [filter, setFilter] = useState<MovementFilter>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -46,12 +48,13 @@ export function MovementsScreen() {
   }, [searchInput]);
 
   const movementsQuery = useInfiniteQuery({
-    queryKey: paymentKeys.movements(filter, debouncedSearch),
+    queryKey: paymentKeys.movements(filter, debouncedSearch, userId),
     queryFn: ({ pageParam }) =>
       fetchMovementsPage({
         page: pageParam,
         filter,
         search: debouncedSearch,
+        merchantId: userId || undefined,
       }),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.nextPage,
@@ -63,11 +66,11 @@ export function MovementsScreen() {
     [movementsQuery.data]
   );
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: paymentKeys.movements(filter, debouncedSearch),
+      queryKey: paymentKeys.movements(filter, debouncedSearch, userId),
     });
-  };
+  }, [debouncedSearch, filter, queryClient, userId]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -77,19 +80,32 @@ export function MovementsScreen() {
     router.replace('/(tabs)');
   };
 
-  const handleLoadMore = () => {
+  const handleLoadMore = useCallback(() => {
     if (movementsQuery.hasNextPage && !movementsQuery.isFetchingNextPage) {
       void movementsQuery.fetchNextPage();
     }
-  };
+  }, [movementsQuery]);
 
-  const handleOpenMovement = (movement: TodayMovement) => {
+  const handleOpenMovement = useCallback((movement: TodayMovement) => {
     if (movement.billId) {
       router.push({ pathname: '/bill/[billId]', params: { billId: movement.billId } });
       return;
     }
     router.push({ pathname: '/collect', params: { chargeId: movement.id } });
-  };
+  }, []);
+
+  const keyExtractor = useCallback((item: TodayMovement) => item.id, []);
+
+  const renderMovementItem = useCallback(
+    ({ item }: { item: TodayMovement }) => (
+      <MovementRow
+        movement={item}
+        onPress={handleOpenMovement}
+        testID={`movement-row-${item.id}`}
+      />
+    ),
+    [handleOpenMovement]
+  );
 
   const isRefreshing = movementsQuery.isRefetching && !movementsQuery.isFetchingNextPage;
 
@@ -190,8 +206,12 @@ export function MovementsScreen() {
       ) : (
         <FlatList
           data={movements}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.4}
           refreshControl={
@@ -206,13 +226,7 @@ export function MovementsScreen() {
               ? styles.emptyListContent
               : { paddingTop: tokens.spacing.space2, paddingBottom: tokens.spacing.space6 }
           }
-          renderItem={({ item }) => (
-            <MovementRow
-              movement={item}
-              onPress={handleOpenMovement}
-              testID={`movement-row-${item.id}`}
-            />
-          )}
+          renderItem={renderMovementItem}
           ListFooterComponent={
             movementsQuery.isFetchingNextPage ? (
               <View style={styles.footerLoader} testID="activity-pagination-loader">

@@ -166,22 +166,34 @@ export async function uploadProductImage(
   return uploadPosImageToStorage(merchantId, 'products', draft, productIdHint);
 }
 
-export async function fetchActiveProducts(): Promise<PosProduct[]> {
-  const { data, error } = await supabase
+export async function fetchActiveProducts(merchantId?: string): Promise<PosProduct[]> {
+  let query = supabase
     .from('products')
     .select(PRODUCT_EXTENDED_SELECT)
     .eq('active', true)
     .order('created_at', { ascending: false })
     .limit(500);
 
+  if (merchantId) {
+    query = query.eq('merchant_id', merchantId);
+  }
+
+  const { data, error } = await query;
+
   if (error) {
     if (isMissingExtendedColumnError(error.message)) {
-      const fallback = await supabase
+      let fallbackQuery = supabase
         .from('products')
         .select(PRODUCT_BASE_SELECT)
         .eq('active', true)
         .order('created_at', { ascending: false })
         .limit(500);
+
+      if (merchantId) {
+        fallbackQuery = fallbackQuery.eq('merchant_id', merchantId);
+      }
+
+      const fallback = await fallbackQuery;
 
       if (fallback.error) {
         throw new Error(fallback.error.message);
@@ -300,8 +312,10 @@ export async function updateProduct(
   if (draft.imageUri !== undefined) {
     if (!draft.imageUri) {
       resolvedImageUrl = null;
-    } else if (draft.imageUri.startsWith('http://') || draft.imageUri.startsWith('https://')) {
+    } else if (draft.imageUri.startsWith('https://')) {
       resolvedImageUrl = draft.imageUri;
+    } else if (draft.imageUri.startsWith('http://')) {
+      throw new Error('Las URLs de imágenes externas deben usar HTTPS.');
     } else {
       let ownerId = merchantId;
       if (!ownerId) {

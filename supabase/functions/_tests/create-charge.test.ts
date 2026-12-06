@@ -72,8 +72,14 @@ async function setup() {
     onboarding_step: 6,
   });
   await repo.upsertMerchantPeySecrets(MERCHANT_A, {
-    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY),
-    pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY),
+    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'api_key',
+    }),
+    pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'webhook_secret',
+    }),
   });
 
   const handler = createChargeHandler({

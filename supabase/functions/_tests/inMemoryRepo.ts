@@ -244,9 +244,10 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     webhookId: string;
     type: string | null;
     payload: unknown;
-    merchantId?: string | null;
+    merchantId: string;
   }): Promise<{ claimed: boolean; eventId: string | null }> {
-    const existing = this.webhookEvents.get(input.webhookId);
+    const key = `${input.merchantId}:${input.webhookId}`;
+    const existing = this.webhookEvents.get(key);
     const nowMs = Date.now();
     if (existing) {
       const lockExpired =
@@ -259,12 +260,11 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       existing.received_at = new Date(nowMs).toISOString();
       existing.error = null;
       existing.locked_until = new Date(nowMs + 30_000).toISOString();
-      existing.merchant_id = input.merchantId ?? existing.merchant_id ?? null;
       return { claimed: true, eventId: existing.id };
     }
 
     const id = crypto.randomUUID();
-    this.webhookEvents.set(input.webhookId, {
+    this.webhookEvents.set(key, {
       id,
       webhook_id: input.webhookId,
       type: input.type,
@@ -273,13 +273,17 @@ export class InMemoryEdgeRepository implements EdgeRepository {
       processed_at: null,
       error: null,
       locked_until: new Date(nowMs + 30_000).toISOString(),
-      merchant_id: input.merchantId ?? null,
+      merchant_id: input.merchantId,
     });
     return { claimed: true, eventId: id };
   }
 
-  async markWebhookProcessed(webhookId: string, error?: string | null): Promise<void> {
-    const ev = this.webhookEvents.get(webhookId);
+  async markWebhookProcessed(
+    webhookId: string,
+    error: string | null,
+    merchantId: string
+  ): Promise<void> {
+    const ev = this.webhookEvents.get(`${merchantId}:${webhookId}`);
     if (!ev) return;
     ev.processed_at = error ? null : new Date().toISOString();
     ev.error = error ?? null;
@@ -658,26 +662,22 @@ export class InMemoryEdgeRepository implements EdgeRepository {
     peyBankAccountId: string;
     codiStatus: BankAccountCodiStatus;
     errorMessage?: string | null;
-    merchantId?: string;
+    merchantId: string;
   }): Promise<MerchantBankAccountRow | null> {
-    for (const [merchantId, row] of this.bankAccounts.entries()) {
-      if (
-        row.pey_bank_account_id === input.peyBankAccountId &&
-        (!input.merchantId || merchantId === input.merchantId)
-      ) {
-        const nowIso = new Date().toISOString();
-        const updated: MerchantBankAccountRow = {
-          ...row,
-          codi_status: input.codiStatus,
-          error_message: input.errorMessage ?? null,
-          activated_at: input.codiStatus === 'ACTIVE' ? (row.activated_at ?? nowIso) : row.activated_at,
-          updated_at: nowIso,
-        };
-        this.bankAccounts.set(merchantId, updated);
-        return { ...updated };
-      }
+    const row = this.bankAccounts.get(input.merchantId);
+    if (!row || row.pey_bank_account_id !== input.peyBankAccountId) {
+      return null;
     }
-    return null;
+    const nowIso = new Date().toISOString();
+    const updated: MerchantBankAccountRow = {
+      ...row,
+      codi_status: input.codiStatus,
+      error_message: input.errorMessage ?? null,
+      activated_at: input.codiStatus === 'ACTIVE' ? (row.activated_at ?? nowIso) : row.activated_at,
+      updated_at: nowIso,
+    };
+    this.bankAccounts.set(input.merchantId, updated);
+    return { ...updated };
   }
 
   async getMerchantName(merchantId: string): Promise<string | null> {

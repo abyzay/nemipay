@@ -1,5 +1,4 @@
 export {
-  fetchChargesToday,
   fetchMovementsPage,
   formatMovementDateLabel,
   formatReceiptDateTime,

@@ -399,9 +399,13 @@ export interface EdgeRepository {
     webhookId: string;
     type: string | null;
     payload: unknown;
-    merchantId?: string | null;
+    merchantId: string;
   }): Promise<{ claimed: boolean; eventId: string | null }>;
-  markWebhookProcessed(webhookId: string, error?: string | null): Promise<void>;
+  markWebhookProcessed(
+    webhookId: string,
+    error: string | null,
+    merchantId: string
+  ): Promise<void>;
   acquireReconcileLease(name: string, ttlSeconds: number): Promise<boolean>;
   releaseReconcileLease(name: string): Promise<void>;
   listChargesForReconciliation(limit: number): Promise<ChargeRow[]>;
@@ -447,7 +451,7 @@ export interface EdgeRepository {
     peyBankAccountId: string;
     codiStatus: BankAccountCodiStatus;
     errorMessage?: string | null;
-    merchantId?: string;
+    merchantId: string;
   }): Promise<MerchantBankAccountRow | null>;
   getMerchantName(merchantId: string): Promise<string | null>;
   updateMerchantName(merchantId: string, name: string): Promise<void>;
@@ -596,7 +600,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         p_webhook_id: input.webhookId,
         p_type: input.type,
         p_payload: input.payload,
-        p_merchant_id: input.merchantId ?? null,
+        p_merchant_id: input.merchantId,
       });
       if (error) throw new Error(error.message);
       const res = data as { claimed?: boolean; event_id?: string | null } | null;
@@ -606,7 +610,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
       };
     },
 
-    async markWebhookProcessed(webhookId, errorMessage = null) {
+    async markWebhookProcessed(webhookId, errorMessage, merchantId) {
       const { error } = await client
         .from('webhook_events')
         .update({
@@ -614,6 +618,7 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
           error: errorMessage,
           locked_until: null,
         })
+        .eq('merchant_id', merchantId)
         .eq('webhook_id', webhookId);
 
       if (error) throw new Error(error.message);
@@ -765,16 +770,11 @@ export function createSupabaseEdgeRepository(client: SupabaseClient): EdgeReposi
         patch.activated_at = new Date().toISOString();
       }
 
-      let query = client
+      const { data, error } = await client
         .from('merchant_bank_accounts')
         .update(patch)
-        .eq('pey_bank_account_id', input.peyBankAccountId);
-
-      if (input.merchantId) {
-        query = query.eq('merchant_id', input.merchantId);
-      }
-
-      const { data, error } = await query
+        .eq('merchant_id', input.merchantId)
+        .eq('pey_bank_account_id', input.peyBankAccountId)
         .select(
           'merchant_id, pey_bank_account_id, alias, legal_name, clabe, bank_name, entity_type, tax_id, codi_status, error_message, registered_at, activated_at, updated_at'
         )

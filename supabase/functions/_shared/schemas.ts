@@ -151,6 +151,18 @@ export type BankAccountEntityType = z.infer<typeof bankAccountEntitySchema>;
 export type BankAccountCodiStatus = z.infer<typeof bankAccountCodiStatusSchema>;
 export type BankAccountMode = z.infer<typeof bankAccountModeSchema>;
 
+function isValidWhsecBase64(value: string): boolean {
+  const raw = value.startsWith('whsec_') ? value.slice('whsec_'.length) : value;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw) || raw.length % 4 !== 0) {
+    return false;
+  }
+  try {
+    return atob(raw).length >= 16;
+  } catch {
+    return false;
+  }
+}
+
 export const managePeyConfigBodySchema = z.discriminatedUnion('action', [
   z
     .object({
@@ -168,6 +180,10 @@ export const managePeyConfigBodySchema = z.discriminatedUnion('action', [
         .min(12)
         .max(512)
         .startsWith('whsec_', 'El Webhook Secret debe iniciar con whsec_.')
+        .refine(
+          isValidWhsecBase64,
+          'El Webhook Secret no tiene un formato Base64 válido (mínimo 16 bytes).'
+        )
         .optional(),
       bankAccountMode: bankAccountModeSchema.optional(),
       codiEnabled: z.boolean().optional(),

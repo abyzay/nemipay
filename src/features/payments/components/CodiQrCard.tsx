@@ -27,7 +27,7 @@ function isImagePayload(qrPayload: string): boolean {
   );
 }
 
-export function CodiQrCard({
+export const CodiQrCard = React.memo(function CodiQrCard({
   amountCents,
   concept,
   qrPayload,
@@ -169,7 +169,7 @@ export function CodiQrCard({
       </View>
     </LinearGradient>
   );
-}
+});
 
 const styles = StyleSheet.create({
   heroQrCard: {

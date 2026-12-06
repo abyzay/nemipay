@@ -232,18 +232,22 @@ function isMissingRpcError(error: { code?: string; message: string }, fnName: st
   );
 }
 
-export async function fetchOpenBills(): Promise<BillSummary[]> {
+export async function fetchOpenBills(merchantId?: string): Promise<BillSummary[]> {
   const { data, error } = await supabase.rpc('get_open_bills_summary', { p_limit: 10 });
 
   if (error) {
     if (isMissingRpcError(error, 'get_open_bills_summary')) {
-      const fallback = await supabase
+      let fallbackQuery = supabase
         .from('bills')
         .select('*, bill_participants(id), charges(status)')
         .in('status', ['OPEN', 'PARTIALLY_PAID'])
         .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false })
         .limit(10);
+      if (merchantId) {
+        fallbackQuery = fallbackQuery.eq('merchant_id', merchantId);
+      }
+      const fallback = await fallbackQuery;
 
       if (fallback.error) {
         throw new Error(fallback.error.message);

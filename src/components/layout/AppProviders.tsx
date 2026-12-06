@@ -23,7 +23,9 @@ export function AppProviders({
   return (
     <SafeAreaProvider initialMetrics={initialMetrics}>
       <QueryClientProvider client={client}>
-        <PaperProvider theme={paperTheme}>{children}</PaperProvider>
+        <PaperProvider theme={paperTheme} settings={{ icon: () => null }}>
+          {children}
+        </PaperProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
   );

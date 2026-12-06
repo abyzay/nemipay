@@ -68,19 +68,20 @@ export function DashboardScreen() {
   });
 
   const summaryQuery = useQuery({
-    queryKey: paymentKeys.dailySummary(),
+    queryKey: paymentKeys.dailySummary(userId),
     queryFn: fetchDailySummary,
     enabled,
   });
 
   const recentMovementsQuery = useQuery({
-    queryKey: paymentKeys.recentMovements(),
+    queryKey: paymentKeys.recentMovements(userId),
     queryFn: () =>
       fetchMovementsPage({
         page: 0,
-        pageSize: 5,
+        pageSize: 3,
         filter: 'all',
         search: '',
+        merchantId: userId || undefined,
       }),
     enabled,
   });
@@ -114,8 +115,8 @@ export function DashboardScreen() {
   }, []);
 
   const openBillsQuery = useQuery({
-    queryKey: billKeys.open(),
-    queryFn: fetchOpenBills,
+    queryKey: billKeys.open(userId),
+    queryFn: () => fetchOpenBills(userId || undefined),
     enabled,
     refetchInterval: isForegroundActive ? 30_000 : false,
   });
@@ -144,9 +145,9 @@ export function DashboardScreen() {
 
   const handleRefresh = () => {
     void Promise.all([
-      queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() }),
-      queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements() }),
-      queryClient.invalidateQueries({ queryKey: billKeys.open() }),
+      queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary(userId) }),
+      queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements(userId) }),
+      queryClient.invalidateQueries({ queryKey: billKeys.open(userId) }),
       userId
         ? queryClient.invalidateQueries({ queryKey: paymentKeys.merchant(userId) })
         : Promise.resolve(),

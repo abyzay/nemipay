@@ -39,6 +39,7 @@ declare module 'npm:zod@3.24.2' {
     passthrough(): ZodSchema<T>;
     extend(shape: Record<string, ZodSchema>): ZodSchema<T>;
     transform<U>(fn: (data: T) => U): ZodSchema<U>;
+    refine(predicate: (data: T) => boolean, message?: string): ZodSchema<T>;
     parse(data: unknown): T;
     safeParse(
       data: unknown

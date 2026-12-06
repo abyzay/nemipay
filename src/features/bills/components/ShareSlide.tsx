@@ -37,6 +37,78 @@ function isImagePayload(qrPayload: string): boolean {
   );
 }
 
+interface ShareQrStageProps {
+  participantId: string;
+  qrPayload: string;
+  qrSize: number;
+}
+
+const ShareQrStage = React.memo(function ShareQrStage({
+  participantId,
+  qrPayload,
+  qrSize,
+}: ShareQrStageProps) {
+  const { tokens } = useAppTheme();
+
+  return (
+    <View
+      testID={`share-qr-stage-${participantId}`}
+      style={[
+        styles.qrStage,
+        {
+          backgroundColor: tokens.colors.surface,
+          borderColor: tokens.colors.divider,
+          borderRadius: tokens.radius.radiusCard,
+          padding: tokens.spacing.space4,
+        },
+      ]}
+    >
+      {isImagePayload(qrPayload) ? (
+        <Image
+          source={{ uri: qrPayload }}
+          style={{ width: qrSize, height: qrSize }}
+          resizeMode="contain"
+          testID={`share-qr-image-${participantId}`}
+        />
+      ) : (
+        <View
+          style={[
+            styles.qrFrame,
+            {
+              backgroundColor: tokens.colors.background,
+              borderRadius: tokens.radius.radiusMD,
+              padding: tokens.spacing.space2,
+            },
+          ]}
+        >
+          <QRCode
+            value={qrPayload}
+            size={qrSize}
+            color={tokens.colors.textPrimary}
+            backgroundColor={tokens.colors.background}
+          />
+        </View>
+      )}
+
+      <View style={styles.instructionRow}>
+        <AppIcon name="qr-code" size={16} color={tokens.colors.primary} />
+        <Text
+          testID={`share-qr-instruction-${participantId}`}
+          style={[
+            styles.instructionText,
+            {
+              fontFamily: tokens.typography.families.semiBold,
+              color: tokens.colors.textPrimary,
+            },
+          ]}
+        >
+          Abre tu app bancaria → CoDi → Escanear
+        </Text>
+      </View>
+    </View>
+  );
+});
+
 export function ShareSlide({
   participant,
   billConcept,
@@ -301,61 +373,11 @@ export function ShareSlide({
             </Text>
           </View>
 
-          <View
-            testID={`share-qr-stage-${participant.id}`}
-            style={[
-              styles.qrStage,
-              {
-                backgroundColor: tokens.colors.surface,
-                borderColor: tokens.colors.divider,
-                borderRadius: tokens.radius.radiusCard,
-                padding: tokens.spacing.space4,
-              },
-            ]}
-          >
-            {isImagePayload(charge.qrPayload) ? (
-              <Image
-                source={{ uri: charge.qrPayload }}
-                style={{ width: qrSize, height: qrSize }}
-                resizeMode="contain"
-                testID={`share-qr-image-${participant.id}`}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.qrFrame,
-                  {
-                    backgroundColor: tokens.colors.background,
-                    borderRadius: tokens.radius.radiusMD,
-                    padding: tokens.spacing.space2,
-                  },
-                ]}
-              >
-                <QRCode
-                  value={charge.qrPayload}
-                  size={qrSize}
-                  color={tokens.colors.textPrimary}
-                  backgroundColor={tokens.colors.background}
-                />
-              </View>
-            )}
-
-            <View style={styles.instructionRow}>
-              <AppIcon name="qr-code" size={16} color={tokens.colors.primary} />
-              <Text
-                testID={`share-qr-instruction-${participant.id}`}
-                style={[
-                  styles.instructionText,
-                  {
-                    fontFamily: tokens.typography.families.semiBold,
-                    color: tokens.colors.textPrimary,
-                  },
-                ]}
-              >
-                Abre tu app bancaria → CoDi → Escanear
-              </Text>
-            </View>
-          </View>
+          <ShareQrStage
+            participantId={participant.id}
+            qrPayload={charge.qrPayload}
+            qrSize={qrSize}
+          />
 
           <View
             style={[

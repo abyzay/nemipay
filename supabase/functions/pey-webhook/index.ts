@@ -25,6 +25,50 @@ export interface PeyWebhookDeps {
   getEncryptionKey?: () => string;
 }
 
+const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
+
+class PayloadTooLargeError extends Error {}
+
+async function readRequestTextWithLimit(req: Request, maxBytes: number): Promise<string> {
+  const contentLength = Number.parseInt(req.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new PayloadTooLargeError('Payload demasiado grande.');
+  }
+
+  if (!req.body) {
+    return await req.text();
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          throw new PayloadTooLargeError('Payload demasiado grande.');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(combined);
+}
+
 function extractWebhookTokenFromRequest(req: Request): string | null {
   const pathname = new URL(req.url).pathname;
   const marker = '/pey-webhook/';
@@ -71,8 +115,17 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
       );
     }
 
-    // Leer el cuerpo crudo ANTES de parsear JSON (la firma HMAC usa el texto exacto).
-    const rawBody = await req.text();
+    // Leer el cuerpo crudo con tope estricto ANTES de parsear JSON (la firma HMAC usa el texto exacto).
+    let rawBody: string;
+    try {
+      rawBody = await readRequestTextWithLimit(req, MAX_WEBHOOK_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof PayloadTooLargeError) {
+        return errorResponse(req, 413, 'PAYLOAD_TOO_LARGE', 'Cuerpo de webhook demasiado grande.');
+      }
+      throw error;
+    }
+
     const pey = deps.createPeyAdapter({ webhookSecret: secrets.webhookSecret });
 
     let verified: VerifiedPeyWebhook;
@@ -105,7 +158,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
             merchantId,
           });
           if (claimed) {
-            await deps.repo.markWebhookProcessed(webhookId, reason);
+            await deps.repo.markWebhookProcessed(webhookId, reason, merchantId);
           }
         } catch {
           // Ignorar fallo secundario de auditoría
@@ -137,7 +190,11 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
             merchantId,
             webhookId: verified.webhookId,
           });
-          await deps.repo.markWebhookProcessed(verified.webhookId, 'BANK_ACCOUNT_MISSING_FIELDS');
+          await deps.repo.markWebhookProcessed(
+            verified.webhookId,
+            'BANK_ACCOUNT_MISSING_FIELDS',
+            merchantId
+          );
           return jsonResponse(req, 200, { received: true, bankAccountUpdated: false });
         }
 
@@ -156,7 +213,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           matched: Boolean(updatedAccount),
         });
 
-        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        await deps.repo.markWebhookProcessed(verified.webhookId, null, merchantId);
         return jsonResponse(req, 200, {
           received: true,
           bankAccountUpdated: Boolean(updatedAccount),
@@ -169,7 +226,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           webhookId: verified.webhookId,
           type: verified.type,
         });
-        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        await deps.repo.markWebhookProcessed(verified.webhookId, null, merchantId);
         return jsonResponse(req, 200, { received: true, ignored: true });
       }
 
@@ -179,7 +236,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           payloadMerchantId: verified.merchantId,
           webhookId: verified.webhookId,
         });
-        await deps.repo.markWebhookProcessed(verified.webhookId, 'CROSS_TENANT_MISMATCH');
+        await deps.repo.markWebhookProcessed(verified.webhookId, 'CROSS_TENANT_MISMATCH', merchantId);
         return jsonResponse(req, 200, { received: true, matched: false });
       }
 
@@ -195,7 +252,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           chargeId: verified.chargeId,
           peyReference: verified.peyReference,
         });
-        await deps.repo.markWebhookProcessed(verified.webhookId, 'CHARGE_NOT_FOUND');
+        await deps.repo.markWebhookProcessed(verified.webhookId, 'CHARGE_NOT_FOUND', merchantId);
         return jsonResponse(req, 200, { received: true, matched: false });
       }
 
@@ -215,7 +272,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           peyTransactionId: verified.transactionId,
           failureReason: 'PEY_REFERENCE_MISMATCH',
         });
-        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        await deps.repo.markWebhookProcessed(verified.webhookId, null, merchantId);
         return jsonResponse(req, 200, { received: true, status: reviewRow.status });
       }
 
@@ -234,7 +291,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
           peyTransactionId: verified.transactionId,
           failureReason: 'AMOUNT_MISMATCH',
         });
-        await deps.repo.markWebhookProcessed(verified.webhookId, null);
+        await deps.repo.markWebhookProcessed(verified.webhookId, null, merchantId);
         return jsonResponse(req, 200, { received: true, status: reviewRow.status });
       }
 
@@ -246,7 +303,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
         paidAt: verified.paidAt,
       });
 
-      await deps.repo.markWebhookProcessed(verified.webhookId, null);
+      await deps.repo.markWebhookProcessed(verified.webhookId, null, merchantId);
       if (updated.status === 'CONFIRMED') {
         logStructured('info', 'webhook.charge_confirmed', {
           merchantId,
@@ -266,7 +323,7 @@ export function createPeyWebhookHandler(deps: PeyWebhookDeps) {
       return jsonResponse(req, 200, { received: true, status: updated.status });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'INTERNAL_ERROR';
-      await deps.repo.markWebhookProcessed(verified.webhookId, message);
+      await deps.repo.markWebhookProcessed(verified.webhookId, message, merchantId);
       logStructured('error', 'webhook.processing_failed', {
         merchantId,
         webhookId: verified.webhookId,

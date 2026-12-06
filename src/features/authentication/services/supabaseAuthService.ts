@@ -166,14 +166,6 @@ export async function updateMerchantProfile(
     const trimmed = patch.phone?.trim() ?? '';
     updatePayload.phone = trimmed.length > 0 ? trimmed : null;
   }
-  if (patch.clabe !== undefined) {
-    const digits = patch.clabe?.replace(/\D/g, '') ?? '';
-    updatePayload.clabe = digits.length > 0 ? digits : null;
-  }
-  if (patch.bankName !== undefined) {
-    const trimmed = patch.bankName?.trim() ?? '';
-    updatePayload.bank_name = trimmed.length > 0 ? trimmed : null;
-  }
   if (patch.notificationsEnabled !== undefined) {
     updatePayload.notifications_enabled = patch.notificationsEnabled;
   }

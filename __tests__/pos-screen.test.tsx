@@ -44,16 +44,6 @@ jest.mock('@/features/pos/services/categoriesService', () => {
   };
 });
 
-jest.mock('@react-native-vector-icons/ionicons', () => {
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
-
-  return {
-    Ionicons: ({ name, testID }: { name: string; testID?: string }) =>
-      createElement(Text, { testID: testID ?? `ionicon-${name}` }, name),
-  };
-});
-
 function renderWithProviders(ui: React.ReactElement) {
   return render(
     <AppProviders
@@ -354,7 +344,7 @@ describe('PosScreen (Punto de venta móvil con categorías CRUD y fotos WebP)', 
     await fireEvent.press(screen.getByTestId('pos-category-form-delete-button'));
 
     await waitFor(() => {
-      expect(mockArchiveCategory).toHaveBeenCalledWith('cat-3');
+      expect(mockArchiveCategory).toHaveBeenCalledWith('cat-3', 'merchant-1');
       expect(screen.queryByTestId('pos-category-card-cat-3')).toBeNull();
     });
 

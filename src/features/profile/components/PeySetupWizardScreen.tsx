@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ScreenContainer } from '@/components/layout';
@@ -197,12 +197,28 @@ export function PeySetupWizardScreen({
     }
   };
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleCopyWebhook = async () => {
     if (!status?.webhookUrl) return;
     const ok = await copyToClipboard(status.webhookUrl);
     if (ok) {
       setCopiedWebhook(true);
-      setTimeout(() => setCopiedWebhook(false), 2500);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedWebhook(false);
+      }, 2500);
     }
   };
 

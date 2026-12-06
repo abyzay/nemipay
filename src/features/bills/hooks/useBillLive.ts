@@ -3,7 +3,9 @@ import { AppState, Platform } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { paymentKeys } from '@/features/payments/queries/keys';
 import { checkCharge } from '@/features/payments/services/chargesService';
+import { reportKeys } from '@/features/reports/queries/keys';
 import { supabase } from '@/services/supabase';
+import { useUiStore } from '@/stores';
 import { billKeys } from '../queries/keys';
 import { fetchBillDetail } from '../services/billsService';
 import type { BillDetail } from '../types';
@@ -22,9 +24,10 @@ function isAppForegroundActive(): boolean {
 
 export function useBillLive(billId: string | undefined) {
   const queryClient = useQueryClient();
+  const merchantId = useUiStore((state) => state.authenticatedUser?.id ?? '');
 
   const query = useQuery<BillDetail, Error>({
-    queryKey: billKeys.detail(billId ?? ''),
+    queryKey: billKeys.detail(billId ?? '', merchantId),
     queryFn: () => fetchBillDetail(billId!),
     enabled: Boolean(billId),
     staleTime: 0,
@@ -51,11 +54,12 @@ export function useBillLive(billId: string | undefined) {
       return;
     }
     if (prev.status !== billStatus || prev.collectedCents !== collectedCents) {
-      void queryClient.invalidateQueries({ queryKey: billKeys.open() });
-      void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
-      void queryClient.invalidateQueries({ queryKey: paymentKeys.recentMovements() });
+      void queryClient.invalidateQueries({ queryKey: billKeys.open(merchantId) });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary(merchantId) });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.movementsRoot(merchantId) });
+      void queryClient.invalidateQueries({ queryKey: reportKeys.all });
     }
-  }, [billStatus, collectedCents, queryClient]);
+  }, [billStatus, collectedCents, merchantId, queryClient]);
 
   useEffect(() => {
     if (!billId || isTerminal) {
@@ -67,7 +71,7 @@ export function useBillLive(billId: string | undefined) {
 
     const refreshDetail = () => {
       if (isDisposed) return;
-      void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId) });
+      void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId, merchantId) });
     };
 
     const scheduleRealtimeRefresh = () => {
@@ -135,7 +139,7 @@ export function useBillLive(billId: string | undefined) {
       }
       void supabase.removeChannel(channel);
     };
-  }, [billId, isTerminal, queryClient]);
+  }, [billId, isTerminal, merchantId, queryClient]);
 
   return query;
 }
@@ -146,6 +150,7 @@ export function useActiveSharePolling(
   isTerminal: boolean
 ) {
   const queryClient = useQueryClient();
+  const merchantId = useUiStore((state) => state.authenticatedUser?.id ?? '');
 
   // El front solo consulta check-charge para la diapositiva activa (~8 s) cuando la app está activa
   useEffect(() => {
@@ -160,7 +165,7 @@ export function useActiveSharePolling(
       void checkCharge(activeChargeId)
         .then((updated) => {
           if (updated.status !== 'AWAITING_PAYMENT') {
-            void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId) });
+            void queryClient.invalidateQueries({ queryKey: billKeys.detail(billId, merchantId) });
           }
         })
         .catch(() => {
@@ -170,5 +175,5 @@ export function useActiveSharePolling(
 
     const intervalId = setInterval(pollActive, ACTIVE_CHECK_INTERVAL_MS);
     return () => clearInterval(intervalId);
-  }, [activeChargeId, billId, isTerminal, queryClient]);
+  }, [activeChargeId, billId, isTerminal, merchantId, queryClient]);
 }

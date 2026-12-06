@@ -28,8 +28,14 @@ async function setup(options?: { bankAccountMode?: 'API_KEY_DEFAULT' | 'REGISTER
     onboarding_step: 6,
   });
   await repo.upsertMerchantPeySecrets(MERCHANT_A, {
-    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY),
-    pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY),
+    pey_api_key_enc: await encryptSecret('pey_live_merchant_a', TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'api_key',
+    }),
+    pey_webhook_secret_enc: await encryptSecret(pey.webhookSecret, TEST_ENCRYPTION_KEY, {
+      merchantId: MERCHANT_A,
+      purpose: 'webhook_secret',
+    }),
   });
 
   const authenticate = async (req: Request) => {
@@ -275,6 +281,7 @@ Deno.test('create-charge soporta API_KEY_DEFAULT sin CLABE dedicada y exige CLAB
   await repo.updateBankAccountStatusByPeyId({
     peyBankAccountId: bankAccount.peyBankAccountId,
     codiStatus: 'ACTIVE',
+    merchantId: MERCHANT_A,
   });
 
   const resActive = await createCharge(

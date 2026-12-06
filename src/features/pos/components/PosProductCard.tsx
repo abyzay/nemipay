@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { formatCurrencyFromCents } from '@/utils/currency';
 import type { PosProduct } from '../types';
 import { PosCatalogCard, resolvePosCategoryIcon } from './PosCatalogCard';
@@ -12,7 +12,7 @@ export interface PosProductCardProps {
   onLongPressEdit?: (product: PosProduct) => void;
 }
 
-export function PosProductCard({
+export const PosProductCard = React.memo(function PosProductCard({
   product,
   quantity,
   isActive = false,
@@ -21,6 +21,16 @@ export function PosProductCard({
   onLongPressEdit,
 }: PosProductCardProps) {
   const isInCart = quantity > 0;
+
+  const handleSingleTap = useCallback(() => onSingleTap(product), [onSingleTap, product]);
+  const handleDoubleTapEdit = useCallback(
+    () => onDoubleTapEdit(product),
+    [onDoubleTapEdit, product]
+  );
+  const handleLongPressEdit = useCallback(
+    () => (onLongPressEdit ?? onDoubleTapEdit)(product),
+    [onLongPressEdit, onDoubleTapEdit, product]
+  );
 
   return (
     <PosCatalogCard
@@ -37,9 +47,9 @@ export function PosProductCard({
       testID={`pos-product-card-${product.id}`}
       badgeTestID={`pos-product-badge-${product.id}`}
       imageTestID={`pos-product-image-${product.id}`}
-      onSingleTap={() => onSingleTap(product)}
-      onDoubleTapEdit={() => onDoubleTapEdit(product)}
-      onLongPressEdit={() => (onLongPressEdit ?? onDoubleTapEdit)(product)}
+      onSingleTap={handleSingleTap}
+      onDoubleTapEdit={handleDoubleTapEdit}
+      onLongPressEdit={handleLongPressEdit}
     />
   );
-}
+});

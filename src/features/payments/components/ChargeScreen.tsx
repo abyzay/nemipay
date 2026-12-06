@@ -59,14 +59,14 @@ export function ChargeScreen({ chargeId, onBackPress }: ChargeScreenProps) {
   }, [windowWidth]);
 
   useEffect(() => {
-    if (charge?.status !== 'AWAITING_PAYMENT') {
+    if (charge?.status !== 'AWAITING_PAYMENT' || charge.billId) {
       return;
     }
     const timer = setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
-  }, [charge?.status]);
+  }, [charge?.billId, charge?.status]);
 
   useEffect(() => {
     if (!charge || charge.status !== 'CONFIRMED') {

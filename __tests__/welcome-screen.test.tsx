@@ -5,16 +5,6 @@ import { AppProviders } from '@/components/layout';
 import { createQueryClient } from '@/config/queryClient';
 import { WelcomeScreen } from '@/features/authentication/components';
 
-jest.mock('@react-native-vector-icons/ionicons', () => {
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
-
-  return {
-    Ionicons: ({ name, testID }: { name: string; testID?: string }) =>
-      createElement(Text, { testID: testID ?? `ionicon-${name}` }, name),
-  };
-});
-
 describe('Pantalla de bienvenida (WelcomeScreen)', () => {
   it('renderiza la marca, carrusel de bienvenida, indicadores y botones Comenzar e Iniciar sesión', async () => {
     const onLoginPress = jest.fn();

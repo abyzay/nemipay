@@ -67,6 +67,21 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
     }
 
     if (req.method === 'GET') {
+      const allowedGet = await deps.repo.consumeRateLimit(
+        user.userId,
+        'pey_config_get',
+        60,
+        60
+      );
+      if (!allowedGet) {
+        return errorResponse(
+          req,
+          429,
+          'RATE_LIMITED',
+          'Demasiadas consultas seguidas. Espera unos segundos.'
+        );
+      }
+
       const [config, bankAccount, merchantName] = await Promise.all([
         deps.repo.getMerchantPeyConfig(user.userId),
         deps.repo.getMerchantBankAccount(user.userId),
@@ -231,9 +246,13 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
       let nextStep = existing?.onboarding_step ?? 1;
 
       if (body.peyApiKey !== undefined) {
-        secretPatch.pey_api_key_enc = await encryptSecret(body.peyApiKey, encryptionKey);
+        secretPatch.pey_api_key_enc = await encryptSecret(body.peyApiKey, encryptionKey, {
+          merchantId: user.userId,
+          purpose: 'api_key',
+        });
         configPatch.pey_api_key_configured = true;
         configPatch.pey_connectivity_ok = false;
+        configPatch.codi_enabled = false;
         configPatch.pey_connectivity_message =
           'API Key guardada. Ejecuta la verificación real en el Paso 5.';
         nextStep = Math.max(nextStep, 3);
@@ -242,7 +261,8 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
       if (body.peyWebhookSecret !== undefined) {
         secretPatch.pey_webhook_secret_enc = await encryptSecret(
           body.peyWebhookSecret,
-          encryptionKey
+          encryptionKey,
+          { merchantId: user.userId, purpose: 'webhook_secret' }
         );
         configPatch.pey_webhook_secret_configured = true;
         nextStep = Math.max(nextStep, 4);
@@ -250,6 +270,12 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
 
       if (body.bankAccountMode !== undefined) {
         configPatch.bank_account_mode = body.bankAccountMode;
+        if (
+          body.bankAccountMode === 'REGISTERED_BANK_ACCOUNT' &&
+          bankAccount?.codi_status !== 'ACTIVE'
+        ) {
+          configPatch.codi_enabled = false;
+        }
       }
 
       if (body.codiEnabled !== undefined) {
@@ -325,13 +351,15 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
     if (connectivity.ok && bankAccount && bankAccount.codi_status !== 'ACTIVE') {
       try {
         const remote = await pey.getBankAccount(bankAccount.pey_bank_account_id);
-        bankAccount =
-          (await deps.repo.updateBankAccountStatusByPeyId({
-            peyBankAccountId: remote.peyBankAccountId,
-            codiStatus: remote.codiStatus,
-            errorMessage: remote.errorMessage,
-            merchantId: user.userId,
-          })) ?? bankAccount;
+        if (remote.peyBankAccountId === bankAccount.pey_bank_account_id) {
+          bankAccount =
+            (await deps.repo.updateBankAccountStatusByPeyId({
+              peyBankAccountId: bankAccount.pey_bank_account_id,
+              codiStatus: remote.codiStatus,
+              errorMessage: remote.errorMessage,
+              merchantId: user.userId,
+            })) ?? bankAccount;
+        }
       } catch {
         // No bloquear verificación de conectividad si consulta de CLABE falla transitoriamente
       }
@@ -339,7 +367,7 @@ export function createManagePeyConfigHandler(deps: ManagePeyConfigDeps) {
 
     const saved = await deps.repo.upsertMerchantPeyConfig(user.userId, {
       pey_connectivity_ok: connectivity.ok,
-      pey_connectivity_message: connectivity.message,
+      pey_connectivity_message: String(connectivity.message ?? '').slice(0, 200),
       pey_connectivity_checked_at: new Date().toISOString(),
       onboarding_step: connectivity.ok
         ? Math.max(existing?.onboarding_step ?? 1, 5)

@@ -28,25 +28,29 @@ function speakSpanish(phrase: string): void {
   }
 }
 
-export async function keepScreenAwake(): Promise<void> {
+export async function keepScreenAwake(tag: string = SHIFT_KEEP_AWAKE_TAG): Promise<void> {
   try {
-    await activateKeepAwakeAsync(SHIFT_KEEP_AWAKE_TAG);
+    await activateKeepAwakeAsync(tag);
   } catch {
     // Algunos navegadores bloquean Wake Lock sin HTTPS o sin soporte; no interrumpe el turno
   }
 }
 
-export async function startShiftAnnouncement(): Promise<void> {
-  speakSpanish('Turno iniciado');
-  await keepScreenAwake();
-}
-
-export function stopShiftKeepAwake(): void {
+export function releaseScreenAwake(tag: string = SHIFT_KEEP_AWAKE_TAG): void {
   try {
-    void deactivateKeepAwake(SHIFT_KEEP_AWAKE_TAG);
+    void deactivateKeepAwake(tag);
   } catch {
     // No-op seguro
   }
+}
+
+export async function startShiftAnnouncement(): Promise<void> {
+  speakSpanish('Turno iniciado');
+  await keepScreenAwake(SHIFT_KEEP_AWAKE_TAG);
+}
+
+export function stopShiftKeepAwake(): void {
+  releaseScreenAwake(SHIFT_KEEP_AWAKE_TAG);
 }
 
 export function announcePaymentReceived(amountCents: number): string {

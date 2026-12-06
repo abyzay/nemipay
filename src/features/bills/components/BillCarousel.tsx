@@ -119,10 +119,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
 
   const reserveParticipantQr = useCallback(
     async (participantId: string, forceNewKey = false) => {
-      if (
-        inFlightParticipantSetRef.current.has(participantId) ||
-        generatingParticipantIds[participantId]
-      ) {
+      if (inFlightParticipantSetRef.current.has(participantId)) {
         return;
       }
 
@@ -164,7 +161,7 @@ export function BillCarousel({ detail, activeIndex, onActiveIndexChange }: BillC
         setGeneratingParticipantIds((prev) => ({ ...prev, [participantId]: false }));
       }
     },
-    [detail.bill.id, generatingParticipantIds, shareChargeMutation]
+    [detail.bill.id, shareChargeMutation]
   );
 
   // Creación bajo demanda al activar diapositiva + pre-creación respetando MAX_LIVE_SHARES

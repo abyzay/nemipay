@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { reportKeys } from '@/features/reports/queries/keys';
 import { supabase } from '@/services/supabase';
+import { useUiStore } from '@/stores';
 import type { Database } from '@/types/database';
 import { paymentKeys } from '../queries/keys';
 import { checkCharge, fetchChargeById, mapDbChargeRowToCharge } from '../services/chargesService';
@@ -22,30 +24,41 @@ function isAppForegroundActive(): boolean {
 
 export function useChargeLive(chargeId: string | undefined) {
   const queryClient = useQueryClient();
+  const merchantId = useUiStore((state) => state.authenticatedUser?.id ?? '');
 
   const query = useQuery<Charge, Error>({
-    queryKey: paymentKeys.charge(chargeId ?? ''),
-    queryFn: () => fetchChargeById(chargeId!),
+    queryKey: paymentKeys.charge(chargeId ?? '', merchantId),
+    queryFn: () => fetchChargeById(chargeId!, merchantId || undefined),
     enabled: Boolean(chargeId),
     staleTime: 0,
   });
 
   const status = query.data?.status;
-  const isStopped = status !== undefined && TERMINAL_OR_STOP_STATUSES.has(status);
+  const isDelegatedToBill = Boolean(query.data?.billId);
+  const isStopped =
+    isDelegatedToBill || (status !== undefined && TERMINAL_OR_STOP_STATUSES.has(status));
 
   useEffect(() => {
     if (!chargeId || isStopped) {
       return;
     }
 
+    let isDisposed = false;
+
+    const invalidateConfirmedDependents = () => {
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary(merchantId) });
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.movementsRoot(merchantId) });
+      void queryClient.invalidateQueries({ queryKey: reportKeys.all });
+    };
+
     const syncFromCheck = () => {
+      if (isDisposed) return;
       void checkCharge(chargeId)
         .then((updated) => {
-          queryClient.setQueryData(paymentKeys.charge(chargeId), updated);
+          if (isDisposed) return;
+          queryClient.setQueryData(paymentKeys.charge(chargeId, merchantId), updated);
           if (updated.status === 'CONFIRMED') {
-            void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
-            void queryClient.invalidateQueries({ queryKey: paymentKeys.chargesToday() });
-            void queryClient.invalidateQueries({ queryKey: [...paymentKeys.all, 'movements'] });
+            invalidateConfirmedDependents();
           }
         })
         .catch(() => {
@@ -53,8 +66,9 @@ export function useChargeLive(chargeId: string | undefined) {
         });
     };
 
+    const channelSuffix = Math.random().toString(36).slice(2, 8);
     const channel = supabase
-      .channel(`charge-live-${chargeId}`)
+      .channel(`charge-live-${chargeId}-${channelSuffix}`)
       .on(
         'postgres_changes',
         {
@@ -64,12 +78,11 @@ export function useChargeLive(chargeId: string | undefined) {
           filter: `id=eq.${chargeId}`,
         },
         (payload) => {
+          if (isDisposed) return;
           const updated = mapDbChargeRowToCharge(payload.new as DbChargeRow);
-          queryClient.setQueryData(paymentKeys.charge(chargeId), updated);
+          queryClient.setQueryData(paymentKeys.charge(chargeId, merchantId), updated);
           if (updated.status === 'CONFIRMED') {
-            void queryClient.invalidateQueries({ queryKey: paymentKeys.dailySummary() });
-            void queryClient.invalidateQueries({ queryKey: paymentKeys.chargesToday() });
-            void queryClient.invalidateQueries({ queryKey: [...paymentKeys.all, 'movements'] });
+            invalidateConfirmedDependents();
           }
         }
       )
@@ -98,6 +111,7 @@ export function useChargeLive(chargeId: string | undefined) {
     }
 
     return () => {
+      isDisposed = true;
       clearInterval(intervalId);
       appStateSub.remove();
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -105,7 +119,7 @@ export function useChargeLive(chargeId: string | undefined) {
       }
       void supabase.removeChannel(channel);
     };
-  }, [chargeId, isStopped, queryClient]);
+  }, [chargeId, isStopped, merchantId, queryClient]);
 
   return query;
 }
