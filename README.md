@@ -35,6 +35,16 @@ Imagina que tienes un puesto de tacos o vendes fruta en el tianguis:
 
 ---
 
+## Planes a futuro y modelo de monetización
+
+NemiPay nació para eliminar las comisiones por venta en cobros digitales, por lo que su visión comercial mantiene esa promesa: **0% de comisión por transacción CoDi** y una monetización sostenible mediante suscripciones accesibles.
+
+- **Suscripción mensual muy competitiva:** en lugar de cobrar un porcentaje por cada venta como las terminales bancarias tradicionales, el objetivo es ofrecer un plan fijo de bajo costo que cubra los gastos de infraestructura en la nube y el consumo de API (con un nivel gratuito o de entrada para microcomercios que van empezando).
+- **Modalidad BYOK y opción administrada:** mantener el esquema actual **BYOK** (*Bring Your Own Key*), donde cada negocio conecta sus propias credenciales de Pey, y sumar a futuro una modalidad administrada para comercios que prefieran activarse sin configuraciones técnicas.
+- **Planes Multi-tienda y equipo (escalamiento sencillo):** la base de datos ya cuenta con infraestructura multi-comercio aislada por `merchant_id` (en `products`, `categories`, `charges`, `bills`, `merchant_bank_accounts`, `merchant_pey_configs`, `merchant_pey_secrets` y `webhook_events`). Como hoy cada registro en `public.merchants` está ligado 1:1 a un usuario en `auth.users`, habilitar **múltiples sucursales bajo una misma cuenta** y **roles de cajeros/encargados** no requiere rehacer el sistema: bastaría con ajustar `public.merchants`, incorporar una tabla intermedia de miembros/roles (por ejemplo `merchant_members`), actualizar las políticas RLS y añadir el control de planes/suscripciones.
+
+---
+
 ## ¿Qué puedes hacer con NemiPay?
 
 ### 1. Pagos rápidos (Cobro al instante)
